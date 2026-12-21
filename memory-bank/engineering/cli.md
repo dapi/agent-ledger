@@ -64,8 +64,10 @@ older_than = "1mo"
 min_idle = "24h"
 
 [embeddings]
-endpoint = "https://llm.example/v1"   # OpenAI-совместимый API
-model = "text-embedding-model"
+# OpenAI-совместимый endpoint своей установки; по умолчанию — локальный
+# (ADR-002: немаскированные сессии не уходят к сторонним провайдерам).
+endpoint = "http://localhost:11434/v1"
+model = "qwen3-embedding:0.6b"
 dimensions = 1024
 api_key_env = "AGENT_LEDGER_EMBEDDINGS_KEY"
 

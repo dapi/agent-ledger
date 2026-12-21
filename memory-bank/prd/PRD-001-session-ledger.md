@@ -6,7 +6,7 @@ purpose: "Фиксирует продуктовую проблему, целев
 derived_from:
   - ../product/context.md
   - ../engineering/ccbox-integration.md
-status: draft
+status: active
 audience: humans_and_agents
 must_not_define:
   - implementation_sequence
@@ -70,6 +70,8 @@ must_not_define:
 ### Out Of Scope
 
 - Всё из раздела Non-Goals.
+- Доработка самого ccbox: автор согласен на интеграцию, но сейчас
+  agent-ledger только даёт для неё контракт чтения.
 - Развёртывание и обслуживание самого PostgreSQL.
 
 ## UX / Business Rules
@@ -88,7 +90,7 @@ must_not_define:
 | --- | --- | --- | --- | --- |
 | `MET-01` | Место, занятое сессиями старше порога | Не измерено | Близко к нулю после включения очистки | Отчёт утилиты |
 | `MET-02` | Потерянные сессии | — | 0 | Сверка хешей исходников с базой |
-| `MET-03` | Агентов поддержано | 0 | Начальный набор из OQ-01 | Список адаптеров |
+| `MET-03` | Агентов поддержано | 0 | 4: Codex, Claude, pi, Kimi | Список адаптеров |
 
 ## Risks And Open Questions
 
@@ -96,16 +98,18 @@ must_not_define:
 - `RISK-02` Ошибка в очистке приводит к безвозвратной потере истории.
 - `RISK-03` Секреты из сессий хранятся в базе в открытом виде; утечка базы
   раскрывает их.
-- `OQ-01` Начальный набор агентов первой версии.
 - `OQ-02` Как утилита попадает в периодический запуск на каждой машине.
-- `OQ-03` Модель эмбеддингов и её размерность.
-- `OQ-04` Согласие автора ccbox на провайдер для agent-ledger
-  ([ccbox-integration.md](../engineering/ccbox-integration.md)).
+- `OQ-03` Где размещается сервер модели эмбеддингов для собственной
+  установки (решает владелец инфраструктуры).
 
 ## Decisions
 
-- Исходники хранятся в PostgreSQL;
+- Исходники и шаги хранятся в PostgreSQL;
   [ADR-001](../adr/ADR-001-session-step-storage.md).
+- Первая версия поддерживает Codex, Claude, pi и Kimi; Hermes, dsh и
+  другие подключаются позже отдельными адаптерами.
+- Эмбеддинги: размерность 1024, по умолчанию локальная
+  `Qwen3-Embedding-0.6B`; [ADR-002](../adr/ADR-002-embedding-model.md).
 - Спецификации: [CLI](../engineering/cli.md),
   [схема базы](../engineering/database-schema.md),
   [архитектура адаптеров](../engineering/architecture.md).

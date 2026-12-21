@@ -7,6 +7,7 @@ derived_from:
   - ../prd/PRD-001-session-ledger.md
   - ../adr/ADR-001-session-step-storage.md
   - ccbox-integration.md
+  - ../adr/ADR-002-embedding-model.md
 status: active
 audience: humans_and_agents
 ---
@@ -125,12 +126,13 @@ audience: humans_and_agents
 | `session_id`, `seq_from`, `seq_to` | | диапазон шагов |
 | `text` | `text` | |
 | `tsv` | `tsvector` generated | полнотекстовый поиск, GIN |
-| `embedding` | `vector(D)` null | HNSW, косинусная мера |
+| `embedding` | `vector(1024)` null | HNSW, косинусная мера |
 | `embedding_model` | `text` | |
 | `created_at` | `timestamptz` | |
 
-Размер `D` задаётся при `migrate` и равен размерности выбранной модели. Смена
-модели означает пересчёт эмбеддингов (`index --rebuild`).
+Размерность 1024 и модель по умолчанию — в
+[ADR-002](../adr/ADR-002-embedding-model.md). Смена модели той же размерности
+не требует миграции: эмбеддинги пересчитываются `index --rebuild`.
 
 ### Служебные таблицы
 

@@ -6,8 +6,8 @@ purpose: "Фиксирует, как в PostgreSQL хранятся исходн
 derived_from:
   - ../prd/PRD-001-session-ledger.md
   - ../engineering/ccbox-integration.md
-status: draft
-decision_status: proposed
+status: active
+decision_status: accepted
 date: 2026-12-21
 decision_makers:
   - Product owner
