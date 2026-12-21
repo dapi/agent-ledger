@@ -12,11 +12,13 @@ to look a past session up.
 - periodically collects sessions of different agents on a machine;
 - stores the exact source of each session together with a normalized view
   (sessions, messages, tool calls, project, model, timestamps) in PostgreSQL;
+- has one pluggable adapter per agent;
 - is idempotent: re-running it never creates duplicates;
-- frees local disk space by pruning old session files **only after** their copy
+- frees local disk space by pruning session files older than a month **only after** their copy
   in the database has been verified;
+- offers full-text and vector search over sessions (PostgreSQL + pgvector);
 - documents its schema and a read-only access contract, so other tools
-  (session browsers, search, agent memory) can read the ledger instead of
+  (session browsers such as [ccbox](https://github.com/aileron-tech/ccbox), agent memory) can read the ledger instead of
   re-implementing collectors.
 
 `agent-ledger` deliberately ships no UI: it is the storage layer that viewers

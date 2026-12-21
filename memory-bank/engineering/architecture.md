@@ -12,70 +12,77 @@ audience: humans_and_agents
 
 # Engineering Architecture Patterns
 
-Этот документ задает ожидаемые архитектурные правила реализации. Предметные bounded contexts описаны в [`../domain/context-map.md`](../domain/context-map.md); здесь фиксируй, как они отражаются в code modules, services, queues, adapters и configuration ownership.
+Язык — Go. Утилита — один статический бинарник `agent-ledger`. Схема базы —
+[database-schema.md](database-schema.md), команды — [cli.md](cli.md).
 
 ## Module Boundaries
 
-Зафиксируй главные изолированные области реализации.
-
-Пример:
-
-| Module / Layer | Owns | Must not depend on directly |
+| Пакет | Владеет | Не зависит напрямую от |
 | --- | --- | --- |
-| `customer-facing` | пользовательский путь, публичные API | внутренние админские детали |
-| `operations` | backoffice, ручные действия, moderation | приватные внутренности billing/storage |
-| `platform` | shared services, auth, delivery infrastructure | product-specific UI assumptions |
+| `cmd/agent-ledger` | разбор аргументов, вывод | SQL и форматов агентов |
+| `internal/adapter` | интерфейс адаптера, реестр, общая модель `Session`/`Event` | PostgreSQL |
+| `internal/adapters/<agent>` | обнаружение и разбор сессий одного агента | других адаптеров, PostgreSQL |
+| `internal/collector` | `scan`, `sync`: снимки, хеши, идемпотентная загрузка | форматов агентов |
+| `internal/store` | SQL, миграции, транзакции | форматов агентов |
+| `internal/pruner` | проверка копии и удаление файлов | форматов агентов |
+| `internal/search` | фрагменты, эмбеддинги, гибридный поиск | форматов агентов |
 
-Минимальные правила:
+## Контракт адаптера
 
-- модуль владеет своим state и публичными контрактами;
-- межмодульные зависимости проходят через явно названный API, event или adapter;
-- UI, jobs и интеграции не должны читать чужие внутренние детали в обход owner-модуля.
+Каждый агент — отдельный пакет в `internal/adapters/<agent>`, который
+регистрирует себя в реестре. Новый агент подключается добавлением пакета и
+одной строки импорта; остальной код не меняется.
+
+```go
+type Adapter interface {
+    // Name — стабильный идентификатор: "codex", "claude", "pi", "kimi".
+    Name() string
+    // Version растёт при изменении разбора; от неё зависит reindex.
+    Version() int
+    // DefaultRoots — каталоги поиска по умолчанию на этой ОС.
+    DefaultRoots(env Env) []string
+    // Discover находит сессии: одна сессия может состоять из нескольких файлов.
+    Discover(ctx context.Context, roots []string) iter.Seq2[SessionSource, error]
+    // Parse потоково разбирает файлы сессии в общую модель.
+    Parse(ctx context.Context, src SessionSource, open OpenFunc) (SessionInfo, iter.Seq2[Event, error])
+}
+```
+
+- `SessionSource` — ключ сессии у агента и список файлов с ролями (`main`,
+  `subagent`, `attachment`, `index`).
+- `OpenFunc` открывает файл из диска или из `blob_chunks`, поэтому `Parse`
+  одинаково работает для `sync` и `reindex`. Распаковку форматов вроде `.zst`
+  делает адаптер.
+- `Event` несёт `kind` из общего набора, `source_line_no` и исходную запись.
+  Запись, которую адаптер не понимает, возвращается с видом `meta`, а не
+  отбрасывается.
+- Адаптер не пишет в базу и не удаляет файлы.
+- Источники, которые не являются файлами (например, SQLite-база агента),
+  адаптер отдаёт как снимок-файл; правило удаления для них задаётся отдельно.
+
+Каждый адаптер покрыт тестами на синтетических сессиях в
+`internal/adapters/<agent>/testdata`.
+
+## Поток данных
+
+1. `scan`: адаптеры находят файлы; коллектор сравнивает размер, `mtime` и хеш со
+   снимками в базе.
+2. `sync`: новые байты пишутся в `blob_chunks`, затем в одной транзакции
+   создаются снимок, сессия и шаги. Повторная загрузка того же sha256 ничего не
+   меняет.
+3. `index`: новые фрагменты получают эмбеддинги.
+4. `prune`: см. правила в [cli.md](cli.md#правила-prune).
 
 ## Concurrency And Critical Sections
 
-Если проект содержит конкурентные операции, зафиксируй canonical pattern для критических секций и фона.
+- Одновременно на машине работает один процесс сбора: блокировка в каталоге
+  состояния пользователя.
+- Разные машины пишут параллельно; уникальность обеспечивают ключи
+  `(host_id, agent, path)` и `(source_file_id, blob_sha256)`.
+- Файл, изменившийся во время чтения (хеш до и после не совпал), пропускается
+  до следующего запуска.
 
-Пример:
+## Error Handling
 
-```ruby
-ResourceLock.with_lock(resource_key) do
-  # критическая секция
-end
-```
-
-Укажи явно:
-
-- какой locking pattern разрешен;
-- какой pattern запрещен и почему;
-- что считается idempotent recovery;
-- где проходят границы транзакции относительно внешних API.
-
-Если проект использует job queue, добавь canonical правило для concurrency control.
-
-## Failure Handling And Error Tracking
-
-Зафиксируй единый подход:
-
-- где ошибки поднимаются наверх, а где переводятся в domain verdict;
-- как добавляется contextual metadata для error tracker;
-- где retry policy уже реализована инфраструктурно и ее нельзя дублировать локальным `rescue`.
-
-Пример вопроса, на который должен отвечать этот раздел:
-
-> Нужно ли вручную логировать ошибку в job, если базовый job class уже делает retries и нотификацию?
-
-## Configuration Ownership
-
-Документируй не все переменные окружения подряд, а ownership-модель конфигурации:
-
-- где живет canonical schema конфигурации;
-- какие файлы или классы считаются owner-слоем;
-- где задаются defaults;
-- кто отвечает за документацию env contract.
-
-Пример:
-
-1. Обновить schema-owner конфигурации.
-2. Обновить default values или environment overlays.
-3. Обновить [`../ops/config.md`](../ops/config.md).
+Ошибка одного файла не останавливает запуск: она пишется в `ingest_runs`, а
+команда завершается кодом `3`.

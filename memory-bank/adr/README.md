@@ -75,3 +75,7 @@ ADR после acceptance по мере выполнения downstream work.
   фиксации; сами implementation/compliance evidence могут появиться после acceptance;
 - определены условия пересмотра;
 - Follow-up называет downstream canonical owners, которым принадлежат living facts и operational rules.
+
+## Instantiated ADR
+
+- [ADR-001](ADR-001-session-step-storage.md) — хранение шагов сессии: точные байты файла и строка на шаг (`proposed`).
