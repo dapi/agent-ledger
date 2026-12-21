@@ -114,6 +114,11 @@ audience: humans_and_agents
 
 `meta` — запись, которую адаптер не классифицировал; она всё равно хранится.
 
+`raw` пуст в двух случаях: запись не является JSON (её текст лежит в `text`)
+или длиннее 128 МиБ (jsonb ограничен ~255 МБ). Точные байты в обоих случаях
+остаются в `blob_chunks`. При записи в `raw` и `text` недопустимые для
+PostgreSQL `\u0000` и неверный UTF-8 заменяются на `U+FFFD`.
+
 ### Поиск сессий
 
 Колонка `sessions.search_text` (`text`, обновляется вместе с сессией) содержит
@@ -142,7 +147,7 @@ audience: humans_and_agents
 | --- | --- |
 | `ledger_api.sessions` | `session_id`, `engine` (= `agent`), `native_id`, `host`, `project_path`, `cwd`, `title`, `model`, `started_ts`, `last_event_ts`, `parent_session_id`, `size_bytes`, `file_modified`, `source_paths`, `local_state`, счётчики токенов и вызовов |
 | `ledger_api.timeline` | `session_id`, `index` (= `seq`), `kind`, `summary`, `detail` (= `text`), `timestamp`, `error`, `turn_id`, `call_id`, `tool_name`, `source_line_no` |
-| `ledger_api.session_log` | `session_id`, `source_path`, `line_no`, `line` (`raw::text`) — текст лога для материализации в кэш клиента |
+| `ledger_api.session_log` | `session_id`, `source_path`, `line_no`, `line` (`raw::text`, для не-JSON записей — `text`) — текст лога для материализации в кэш клиента |
 | `ledger_api.blob_chunks` | точные байты файла по частям, для побайтного восстановления |
 | `ledger_api.find_sessions(query, agent, host, project, errors_only, lim, off)` | поиск сессий по правилам [cli.md](cli.md#поиск); строки `ledger_api.sessions` |
 

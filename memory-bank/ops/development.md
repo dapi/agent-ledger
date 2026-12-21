@@ -11,77 +11,35 @@ audience: humans_and_agents
 
 # Development Environment
 
-После копирования шаблона замени placeholders ниже на реальные команды проекта.
-
 ## Setup
 
-Перечисли минимальную подготовку среды.
-
-Если в корне проекта есть `./init.sh`, сначала запусти его. В generic template
-он подготавливает только обнаруживаемые `mise`, Git submodules и `direnv`
-prerequisites. После installation адаптируй скрипт под реальный стек проекта:
-dependency install, database и обязательные сервисы. Не копируй секреты или
-`.env`-файлы из другого checkout автоматически.
+Нужны Go (версия — в `go.mod`) и PostgreSQL 16+ с расширением `pg_trgm`
+(входит в стандартный contrib).
 
 ```bash
-# Примеры:
-./init.sh
-make setup
-./bin/setup
-npm install
-docker compose up -d
-direnv allow
-asdf install
-uv sync
-bundle install
-pnpm install
+go build -o agent-ledger ./cmd/agent-ledger
 ```
 
-## Daily Commands
+## Tests
 
-Зафиксируй canonical локальные команды, которые должен знать агент.
+Unit-тесты не требуют базы:
 
 ```bash
-# Примеры:
-make dev
-make test
-make lint
-docker compose up app db
-pnpm dev
-pytest
-bundle exec rspec
 go test ./...
 ```
 
-## Browser Testing
+Integration-тесты запускаются только с `AGENT_LEDGER_TEST_DSN`. Они удаляют и
+заново создают схемы `ledger` и `ledger_api`, поэтому нужна отдельная
+одноразовая база. Пример временного кластера, слушающего только Unix-сокет:
 
-Если проект имеет UI, опиши:
+```bash
+PG=$(brew --prefix postgresql@17)/bin   # или путь к своей установке
+D=$(mktemp -d)
+$PG/initdb -D $D/data -U ledger --auth=trust -E UTF8
+$PG/pg_ctl -D $D/data -o "-p 55432 -k $D -c listen_addresses=''" -l $D/log -w start
+$PG/createdb -h $D -p 55432 -U ledger ledger_test
+AGENT_LEDGER_TEST_DSN="postgres://ledger@/ledger_test?host=$D&port=55432" go test -p 1 ./...
+$PG/pg_ctl -D $D/data stop
+```
 
-- как определить локальный URL;
-- где брать порт или host;
-- можно ли искать их автоматически;
-- какие способы browser verification считаются canonical.
-
-Пример:
-
-1. Сначала читать `DEV_HOST` или `.env`.
-2. Если переменная не задана, использовать documented default.
-3. Не сканировать порты вручную без явного запроса пользователя.
-
-## Database And Services
-
-Документируй только то, что действительно важно для локальной работы:
-
-- миграции;
-- пересоздание локальной БД;
-- обязательные сервисы;
-- seeded data;
-- known pitfalls для разработчиков и агентов.
-
-## Adoption Checklist
-
-- [ ] указаны реальные setup-команды
-- [ ] указаны реальные test/lint commands
-- [ ] документирован способ определения локального URL
-- [ ] перечислены локальные зависимости и сервисы
-- [ ] удалены нерелевантные примеры
+Тесты используют только синтетические сессии из `internal/adapters/*/testdata`.

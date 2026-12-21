@@ -27,6 +27,10 @@ audience: humans_and_agents
 - Для observable behavior применяй [`Behavior Specification Practice`](../flows/behavior-specification.md): canonical examples остаются `SC-*` / `NEG-*` в `brief.md`, automation связывается через `CHK-*` / `EVID-*`, а BDD не создаёт отдельный route или owner.
 - В шаблонном репозитории этот каталог может быть пустым. Это нормально.
 
+## Instantiated Features
+
+- [FT-001: Codex Ingest Walking Skeleton](FT-001-codex-ingest/README.md) — каркас CLI, схема базы, адаптер Codex (`done`).
+
 ## Naming
 
 - Базовый формат: `FT-XXX/`

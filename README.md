@@ -27,8 +27,22 @@ build on.
 
 ## Status
 
-Early design. No code yet. See the
-[initial PRD](memory-bank/prd/PRD-001-session-ledger.md).
+Early development. Works today: `migrate`, `agents`, `scan`, `sync`, `status`
+and the Codex adapter. Next: Claude, pi and Kimi adapters, `verify`, `prune`,
+`run`, `search`. See the [initial PRD](memory-bank/prd/PRD-001-session-ledger.md).
+
+## Quick start
+
+```bash
+go install github.com/dapi/agent-ledger/cmd/agent-ledger@latest
+export AGENT_LEDGER_DSN="postgres://user@db.example:5432/agent_ledger?sslmode=verify-full"
+agent-ledger migrate        # create the schema (PostgreSQL 16+, pg_trgm)
+agent-ledger scan           # what is on this machine
+agent-ledger sync           # store new and changed sessions
+agent-ledger status
+```
+
+Sessions are stored as is, secrets included: treat the database as secret.
 
 ## Documentation
 
