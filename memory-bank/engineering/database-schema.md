@@ -2,24 +2,23 @@
 title: Database Schema
 doc_kind: engineering
 doc_function: canonical
-purpose: "Каноничная спецификация схемы PostgreSQL agent-ledger, контракта чтения для внешних инструментов и поискового индекса."
+purpose: "Каноничная спецификация схемы PostgreSQL agent-ledger и контракта чтения для внешних инструментов."
 derived_from:
   - ../prd/PRD-001-session-ledger.md
   - ../adr/ADR-001-session-step-storage.md
   - ccbox-integration.md
-  - ../adr/ADR-002-embedding-model.md
 status: active
 audience: humans_and_agents
 ---
 
 # Database Schema
 
-Требования: PostgreSQL 16+ с расширением `pgvector`. Схема создаётся командой
+Требования: PostgreSQL 16+ с расширением `pg_trgm`. Схема создаётся командой
 `agent-ledger migrate`. Решение о хранении шагов — в
 [ADR-001](../adr/ADR-001-session-step-storage.md).
 
 Источник правды — точные байты файлов (`blobs`, `blob_chunks`). Таблицы
-`sessions`, `events` и `chunks` — производные и пересобираются командой
+`sessions` и `events` — производные и пересобираются командой
 `reindex`.
 
 ## Схема `ledger`: хранение
@@ -115,24 +114,16 @@ audience: humans_and_agents
 
 `meta` — запись, которую адаптер не классифицировал; она всё равно хранится.
 
-### `chunks` — поисковый индекс
+### Поиск сессий
 
-Фрагменты для поиска. Обычно фрагмент — ход (`turn`): сообщение пользователя и
-ответ; длинные выводы инструментов режутся.
+Колонка `sessions.search_text` (`text`, обновляется вместе с сессией) содержит
+в нижнем регистре название, `native_id`, `started_at` в RFC 3339, пути
+исходных файлов, `cwd` и `project_path`. Индекс — GIN с `gin_trgm_ops`, чтобы
+поиск подстроки (`LIKE '%…%'`) не перебирал все строки. Правила поиска — в
+[cli.md](cli.md#поиск).
 
-| Колонка | Тип | Смысл |
-| --- | --- | --- |
-| `id` | `bigserial` PK | |
-| `session_id`, `seq_from`, `seq_to` | | диапазон шагов |
-| `text` | `text` | |
-| `tsv` | `tsvector` generated | полнотекстовый поиск, GIN |
-| `embedding` | `vector(1024)` null | HNSW, косинусная мера |
-| `embedding_model` | `text` | |
-| `created_at` | `timestamptz` | |
-
-Размерность 1024 и модель по умолчанию — в
-[ADR-002](../adr/ADR-002-embedding-model.md). Смена модели той же размерности
-не требует миграции: эмбеддинги пересчитываются `index --rebuild`.
+Таблица фрагментов и векторный индекс — эпик
+[EP-001](../epics/EP-001-vector-search/README.md).
 
 ### Служебные таблицы
 
@@ -153,11 +144,7 @@ audience: humans_and_agents
 | `ledger_api.timeline` | `session_id`, `index` (= `seq`), `kind`, `summary`, `detail` (= `text`), `timestamp`, `error`, `turn_id`, `call_id`, `tool_name`, `source_line_no` |
 | `ledger_api.session_log` | `session_id`, `source_path`, `line_no`, `line` (`raw::text`) — текст лога для материализации в кэш клиента |
 | `ledger_api.blob_chunks` | точные байты файла по частям, для побайтного восстановления |
-| `ledger_api.search_text(query, filters)` | полнотекстовый поиск: `session_id`, `seq_from`, `seq_to`, `score`, `snippet` |
-| `ledger_api.search_vector(embedding, filters)` | то же по готовому вектору запроса |
-
-Гибридный поиск с эмбеддингом запроса делает `agent-ledger search --json`:
-клиенту не нужен доступ к модели эмбеддингов.
+| `ledger_api.find_sessions(query, agent, host, project, errors_only, lim, off)` | поиск сессий по правилам [cli.md](cli.md#поиск); строки `ledger_api.sessions` |
 
 Поля `sessions` и `timeline` — надмножество `SessionSummary`, удалённого
 `Session` и `TimelineItem` ccbox (см.

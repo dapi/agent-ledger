@@ -44,4 +44,4 @@ audience: humans_and_agents
 
 ## Instantiated Epics
 
-В шаблонном репозитории этот каталог может быть пустым. Это нормально.
+- [EP-001: Vector Search](EP-001-vector-search/README.md) — векторный и полнотекстовый поиск по содержимому сессий (`parked`).

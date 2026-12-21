@@ -6,6 +6,7 @@ purpose: "Фиксирует размерность векторного инд�
 derived_from:
   - ../prd/PRD-001-session-ledger.md
   - ../engineering/database-schema.md
+  - ../epics/EP-001-vector-search/README.md
 status: active
 decision_status: accepted
 date: 2026-12-21
@@ -22,6 +23,11 @@ must_not_define:
 # ADR-002: Модель эмбеддингов и размерность
 
 ## Контекст
+
+Решение применяется при реализации эпика
+[EP-001](../epics/EP-001-vector-search/README.md); первая версия
+agent-ledger векторов не хранит.
+
 
 Векторный поиск по сессиям требует колонки `vector(D)` с фиксированной
 размерностью: её нужно выбрать до первой миграции. Сессии хранятся **без

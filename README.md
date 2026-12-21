@@ -16,7 +16,8 @@ to look a past session up.
 - is idempotent: re-running it never creates duplicates;
 - frees local disk space by pruning session files older than a month **only after** their copy
   in the database has been verified;
-- offers full-text and vector search over sessions (PostgreSQL + pgvector);
+- finds sessions by title, id, date, path or project, like ccbox does
+  (content and vector search are planned);
 - documents its schema and a read-only access contract, so other tools
   (session browsers such as [ccbox](https://github.com/aileron-tech/ccbox), agent memory) can read the ledger instead of
   re-implementing collectors.

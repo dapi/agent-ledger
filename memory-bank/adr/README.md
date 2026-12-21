@@ -79,4 +79,4 @@ ADR после acceptance по мере выполнения downstream work.
 ## Instantiated ADR
 
 - [ADR-001](ADR-001-session-step-storage.md) — хранение шагов сессии: точные байты файла и строка на шаг (`accepted`).
-- [ADR-002](ADR-002-embedding-model.md) — модель эмбеддингов и размерность 1024, выбор по FPF (`accepted`).
+- [ADR-002](ADR-002-embedding-model.md) — модель эмбеддингов и размерность 1024, выбор по FPF; применяется в EP-001 (`accepted`).

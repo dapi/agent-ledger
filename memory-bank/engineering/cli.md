@@ -34,10 +34,9 @@ audience: humans_and_agents
 | `sync [--agent] [--since 7d] [--dry-run]` | загрузить новые и изменившиеся файлы; повторный запуск ничего не меняет |
 | `verify [--agent]` | сравнить хеши локальных файлов с базой |
 | `prune [--older-than 1mo] [--min-idle 24h] [--agent] [--dry-run] [--yes]` | удалить локальные файлы с проверенной копией |
-| `run [--interval 1h] [--prune]` | `sync`, `index` и (с `--prune`) `prune` в цикле, для launchd или systemd |
-| `reindex [--agent] [--session id]` | пересобрать `sessions`, `events`, `chunks` из сохранённых байтов |
-| `index [--rebuild] [--limit n]` | посчитать эмбеддинги для фрагментов без них |
-| `search <query> [--agent] [--host] [--project] [--since] [--limit 10] [--mode hybrid\|text\|vector]` | поиск по сессиям |
+| `run [--interval 1h] [--prune]` | `sync` и (с `--prune`) `prune` в цикле, для launchd или systemd |
+| `reindex [--agent] [--session id]` | пересобрать `sessions` и `events` из сохранённых байтов |
+| `search [query] [--agent] [--host] [--project] [--errors-only] [--limit 20] [--offset 0]` | найти сессии, см. [Поиск](#поиск) |
 | `status` | покрытие по машинам и агентам, объём, освобождённое место |
 
 ## Правила `prune`
@@ -53,6 +52,26 @@ audience: humans_and_agents
   только показывает план.
 - Каждое удаление пишется в `prune_log`.
 
+## Поиск
+
+Первая версия ищет так же, как ccbox (см.
+[ccbox-integration.md](ccbox-integration.md#поиск-в-ccbox)): по метаданным, а не
+по содержимому шагов.
+
+- Запрос — подстрока без учёта регистра (Unicode). Нечёткого поиска и
+  ранжирования нет.
+- Совпадение ищется в названии сессии, её идентификаторе у агента, времени
+  начала (RFC 3339), путях исходных файлов, рабочей папке и пути проекта.
+- Фильтры: `--agent`, `--host`, `--project` (подстрока пути проекта),
+  `--errors-only` (в сессии есть ошибочные вызовы инструментов).
+- Без запроса команда выводит сессии по фильтрам.
+- Порядок — сначала самые свежие по `last_event_at`.
+- Вывод: сессия, агент, машина, проект, название, начало, последнее событие,
+  размер, состояние локального файла; с `--json` — поля `ledger_api.sessions`.
+
+Поиск по содержимому — эпик
+[EP-001](../epics/EP-001-vector-search/README.md).
+
 ## Конфигурация
 
 ```toml
@@ -63,14 +82,6 @@ host = "laptop-1"
 older_than = "1mo"
 min_idle = "24h"
 
-[embeddings]
-# OpenAI-совместимый endpoint своей установки; по умолчанию — локальный
-# (ADR-002: немаскированные сессии не уходят к сторонним провайдерам).
-endpoint = "http://localhost:11434/v1"
-model = "qwen3-embedding:0.6b"
-dimensions = 1024
-api_key_env = "AGENT_LEDGER_EMBEDDINGS_KEY"
-
 [agents.codex]
 enabled = true
 roots = ["~/.codex/sessions", "~/.codex/archived_sessions"]
@@ -80,7 +91,7 @@ enabled = true
 ```
 
 Секреты в конфиг не пишутся: пароль базы — через `~/.pgpass` или переменную
-окружения, ключ эмбеддингов — через переменную из `api_key_env`.
+окружения.
 
 ## Коды выхода
 
