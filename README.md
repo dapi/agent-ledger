@@ -1,0 +1,37 @@
+# agent-ledger
+
+**Move old coding-agent sessions off your laptop into PostgreSQL — losslessly, from every agent you use.**
+
+Coding agents (Claude Code, Codex CLI, pi, Kimi CLI, Hermes and others) keep every
+session as local files. After a few months those files eat gigabytes on every
+machine, each agent stores them in its own format, and there is no single place
+to look a past session up.
+
+`agent-ledger` is a small Go command-line tool that:
+
+- periodically collects sessions of different agents on a machine;
+- stores the exact source of each session together with a normalized view
+  (sessions, messages, tool calls, project, model, timestamps) in PostgreSQL;
+- is idempotent: re-running it never creates duplicates;
+- frees local disk space by pruning old session files **only after** their copy
+  in the database has been verified;
+- documents its schema and a read-only access contract, so other tools
+  (session browsers, search, agent memory) can read the ledger instead of
+  re-implementing collectors.
+
+`agent-ledger` deliberately ships no UI: it is the storage layer that viewers
+build on.
+
+## Status
+
+Early design. No code yet. See the
+[initial PRD](memory-bank/prd/PRD-001-session-ledger.md).
+
+## Documentation
+
+Project knowledge lives in [`memory-bank/`](memory-bank/README.md), installed
+from [dapi/memory-bank](https://github.com/dapi/memory-bank).
+
+## License
+
+[Apache License 2.0](LICENSE).
