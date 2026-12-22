@@ -23,12 +23,20 @@ type Prune struct {
 	MinIdle   string `toml:"min_idle"`
 }
 
+// Storage is the [storage] section.
+type Storage struct {
+	// ExtractImages stores inline base64 images once in ledger.media instead
+	// of inside each record.
+	ExtractImages bool `toml:"extract_images"`
+}
+
 // Config is the whole file.
 type Config struct {
-	DSN    string           `toml:"dsn"`
-	Host   string           `toml:"host"`
-	Prune  Prune            `toml:"prune"`
-	Agents map[string]Agent `toml:"agents"`
+	DSN     string           `toml:"dsn"`
+	Host    string           `toml:"host"`
+	Prune   Prune            `toml:"prune"`
+	Storage Storage          `toml:"storage"`
+	Agents  map[string]Agent `toml:"agents"`
 }
 
 // DefaultPath returns the default config location.

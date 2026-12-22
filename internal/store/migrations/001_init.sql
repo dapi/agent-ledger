@@ -127,24 +127,61 @@ CREATE TABLE ledger.events (
     text_size      int NOT NULL DEFAULT 0,
     raw            jsonb,
     line           text,
+    has_media      boolean NOT NULL DEFAULT false,
     PRIMARY KEY (session_id, seq)
 );
 ALTER TABLE ledger.events ALTER COLUMN raw SET COMPRESSION lz4;
 ALTER TABLE ledger.events ALTER COLUMN line SET COMPRESSION lz4;
 
--- Content search. The document is every string value of raw except
--- encrypted reasoning, inline base64 data and structural keys; the first
--- 100 000 characters of a step are indexed (a tsvector is limited to 1 MB).
+-- Inline images moved out of raw (optional, [storage] extract_images).
+-- In raw each one is replaced with data:<mime>;ledger-sha256,<hex>, and
+-- events.has_media is set; ledger.inline_media puts the image back.
+CREATE TABLE ledger.media (
+    sha256     bytea PRIMARY KEY,
+    mime       text NOT NULL,
+    size_bytes int NOT NULL,
+    data       bytea NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+-- Images are already compressed.
+ALTER TABLE ledger.media ALTER COLUMN data SET STORAGE EXTERNAL;
+
+CREATE FUNCTION ledger.inline_media(t text) RETURNS text
+LANGUAGE plpgsql STABLE AS $fn$
+DECLARE
+  m text[];
+BEGIN
+  FOR m IN SELECT regexp_matches(t, 'data:([A-Za-z0-9.+/-]+);ledger-sha256,([0-9a-f]{64})', 'g') LOOP
+    t := replace(t, 'data:' || m[1] || ';ledger-sha256,' || m[2],
+                 (SELECT 'data:' || m[1] || ';base64,' || translate(encode(data, 'base64'), E'\n', '')
+                    FROM ledger.media WHERE sha256 = decode(m[2], 'hex')));
+  END LOOP;
+  RETURN t;
+END
+$fn$;
+
+-- Content search. The document of a step is every string value of raw
+-- except encrypted reasoning, structural keys and inline data: URLs
+-- (images, whether kept inline or moved to ledger.media).
+CREATE FUNCTION ledger.search_doc_full(raw jsonb) RETURNS text
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT CASE WHEN strpos(d, 'data:') = 0 THEN d
+              ELSE regexp_replace(d, 'data:[A-Za-z0-9.+/-]+;(base64|ledger-sha256),[A-Za-z0-9+/=]*', '', 'g') END
+    FROM (SELECT coalesce(string_agg(v #>> '{}', E'\n'), '') AS d
+            FROM jsonb_path_query(raw,
+              'strict $.** ? (@.type() == "object") .keyvalue()
+                 ? (@.value.type() == "string"
+                    && !(@.key == "encrypted_content" || @.key == "id" || @.key == "call_id"
+                         || @.key == "type" || @.key == "status" || @.key == "role" || @.key == "timestamp")).value',
+              '{}', true) AS v) x
+$$;
+
+-- A tsvector is limited to 1 MB, so the index covers the first part of a
+-- step (100 000 characters); longer steps get their other parts in
+-- ledger.event_parts.
 CREATE FUNCTION ledger.search_doc(raw jsonb) RETURNS text
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
-  SELECT left(coalesce(string_agg(v #>> '{}', E'\n'), ''), 100000)
-    FROM jsonb_path_query(raw,
-      'strict $.** ? (@.type() == "object") .keyvalue()
-         ? (@.value.type() == "string"
-            && !(@.key == "encrypted_content" || @.key == "id" || @.key == "call_id"
-                 || @.key == "type" || @.key == "status" || @.key == "role" || @.key == "timestamp")
-            && !(@.value starts with "data:")).value',
-      '{}', true) AS v
+  SELECT left(ledger.search_doc_full(raw), 100000)
 $$;
 
 -- The russian configuration stems Cyrillic words as Russian and ASCII words
@@ -157,6 +194,41 @@ $$;
 -- Kinds whose content is searched; keep in sync with ledger_api.find_sessions.
 CREATE INDEX events_content_fts ON ledger.events USING gin (ledger.search_tsv(raw))
  WHERE kind IN ('user', 'assistant', 'thinking', 'tool_call', 'tool_output', 'note');
+
+-- Parts 1.. of steps longer than 100 000 characters (part 0 is in
+-- events_content_fts). Part n starts 200 characters before character
+-- n * 100 000 so that phrases across a boundary are found.
+CREATE TABLE ledger.event_parts (
+    session_id uuid NOT NULL,
+    seq        int NOT NULL,
+    part       int NOT NULL,
+    tsv        tsvector NOT NULL,
+    PRIMARY KEY (session_id, seq, part),
+    FOREIGN KEY (session_id, seq) REFERENCES ledger.events (session_id, seq) ON DELETE CASCADE
+);
+CREATE INDEX event_parts_fts ON ledger.event_parts USING gin (tsv);
+
+CREATE FUNCTION ledger.part_text(doc text, part int) RETURNS text
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT CASE WHEN part = 0 THEN left(doc, 100000)
+              ELSE substr(doc, part * 100000 - 199, 100200) END
+$$;
+
+-- Called after a session's events are written, with the seq of every
+-- searchable record longer than 100 000 bytes.
+CREATE FUNCTION ledger.fill_event_parts(sid uuid, seqs int[]) RETURNS int
+LANGUAGE sql VOLATILE AS $$
+  WITH ins AS (
+    INSERT INTO ledger.event_parts (session_id, seq, part, tsv)
+    SELECT e.session_id, e.seq, n, to_tsvector('russian'::regconfig, ledger.part_text(d.doc, n))
+      FROM ledger.events e
+      CROSS JOIN LATERAL (SELECT ledger.search_doc_full(e.raw) AS doc) d
+      CROSS JOIN LATERAL generate_series(1, (length(d.doc) - 1) / 100000) AS n
+     WHERE e.session_id = sid AND e.seq = ANY (seqs)
+       AND e.kind IN ('user', 'assistant', 'thinking', 'tool_call', 'tool_output', 'note')
+    RETURNING 1)
+  SELECT count(*)::int FROM ins
+$$;
 
 CREATE TABLE ledger.prune_log (
     id             bigserial PRIMARY KEY,
@@ -231,9 +303,12 @@ CREATE VIEW ledger_api.session_log AS
 SELECT e.session_id,
        sf.path AS source_path,
        e.source_line_no AS line_no,
-       coalesce(e.raw::text, e.line) AS line
+       coalesce(CASE WHEN e.has_media THEN ledger.inline_media(e.raw::text) ELSE e.raw::text END, e.line) AS line
   FROM ledger.events e
   JOIN ledger.source_files sf ON sf.id = e.source_file_id;
+
+CREATE VIEW ledger_api.media AS
+SELECT sha256, mime, size_bytes, data FROM ledger.media;
 
 CREATE VIEW ledger_api.blob_chunks AS
 SELECT b.sha256, b.size_bytes, b.content_encoding, c.n, c.data
@@ -273,19 +348,36 @@ BEGIN
          AND ($6 = '' OR lower(coalesce(s.project_path, s.cwd, '')) LIKE '%' || ledger_api.like_escape(lower($6)) || '%')
          AND (NOT $7 OR s.tool_calls_error > 0))$q$;
   IF by_content THEN
+    IF coalesce(content, '') <> '' THEN
+      -- Steps whose first part (expression index) or a later part
+      -- (event_parts) matches.
+      sql := sql || $q$,
+    matched AS (
+      SELECT e.session_id, e.seq
+        FROM ledger.events e
+       WHERE e.session_id IN (SELECT id FROM cand)
+         AND e.kind IN ('user', 'assistant', 'thinking', 'tool_call', 'tool_output', 'note')
+         AND ledger.search_tsv(e.raw) @@ websearch_to_tsquery('russian', $2)
+      UNION
+      SELECT p.session_id, p.seq
+        FROM ledger.event_parts p
+       WHERE p.session_id IN (SELECT id FROM cand)
+         AND p.tsv @@ websearch_to_tsquery('russian', $2))$q$;
+    END IF;
     sql := sql || $q$,
     hit AS (
       SELECT e.session_id, count(*) AS hits, max(e.seq) AS hit_seq
-        FROM ledger.events e
-       WHERE e.session_id IN (SELECT id FROM cand)
-         AND e.kind IN ('user', 'assistant', 'thinking', 'tool_call', 'tool_output', 'note')$q$;
+        FROM ledger.events e$q$;
     IF coalesce(content, '') <> '' THEN
       sql := sql || $q$
-         AND ledger.search_tsv(e.raw) @@ websearch_to_tsquery('russian', $2)$q$;
+        JOIN matched m ON m.session_id = e.session_id AND m.seq = e.seq$q$;
     END IF;
+    sql := sql || $q$
+       WHERE e.session_id IN (SELECT id FROM cand)
+         AND e.kind IN ('user', 'assistant', 'thinking', 'tool_call', 'tool_output', 'note')$q$;
     IF coalesce(contains, '') <> '' THEN
       sql := sql || $q$
-         AND ledger.search_doc(e.raw) ILIKE '%' || ledger_api.like_escape($3) || '%'$q$;
+         AND ledger.search_doc_full(e.raw) ILIKE '%' || ledger_api.like_escape($3) || '%'$q$;
     END IF;
     sql := sql || $q$
        GROUP BY e.session_id),
@@ -295,13 +387,10 @@ BEGIN
         FROM cand c JOIN hit ON hit.session_id = c.id
        ORDER BY 1 LIMIT $8 OFFSET $9)
     SELECT p.ord, p.id, p.hits, p.hit_seq,
-           CASE WHEN $2 <> '' THEN
-                  ts_headline('russian', d.doc, websearch_to_tsquery('russian', $2),
-                              'MaxWords=24, MinWords=10, MaxFragments=1, StartSel=«, StopSel=»')
-                ELSE ledger_api.excerpt(d.doc, $3) END
+           CASE WHEN $2 <> '' THEN ledger_api.content_snippet(e.raw, e.session_id, e.seq, $2)
+                ELSE ledger_api.excerpt(ledger.search_doc_full(e.raw), $3) END
       FROM page p
       JOIN ledger.events e ON e.session_id = p.id AND e.seq = p.hit_seq
-      CROSS JOIN LATERAL (SELECT ledger.search_doc(e.raw) AS doc) d
      ORDER BY p.ord$q$;
   ELSE
     sql := sql || $q$
@@ -313,6 +402,24 @@ BEGIN
   RETURN QUERY EXECUTE sql USING coalesce(query, ''), coalesce(content, ''), coalesce(contains, ''),
     coalesce(agent, ''), coalesce(host, ''), coalesce(project, ''), coalesce(errors_only, false),
     coalesce(lim, 20), coalesce(off, 0);
+END
+$fn$;
+
+-- A highlighted fragment of the part of a step where a full-text query
+-- matches.
+CREATE FUNCTION ledger_api.content_snippet(raw jsonb, sid uuid, sq int, query text) RETURNS text
+LANGUAGE plpgsql STABLE AS $fn$
+DECLARE
+  q   tsquery := websearch_to_tsquery('russian', query);
+  doc text := ledger.search_doc_full(raw);
+  n   int := 0;
+BEGIN
+  IF NOT to_tsvector('russian'::regconfig, ledger.part_text(doc, 0)) @@ q THEN
+    SELECT min(part) INTO n FROM ledger.event_parts
+     WHERE session_id = sid AND seq = sq AND tsv @@ q;
+  END IF;
+  RETURN ts_headline('russian', ledger.part_text(doc, coalesce(n, 0)), q,
+                     'MaxWords=24, MinWords=10, MaxFragments=1, StartSel=«, StopSel=»');
 END
 $fn$;
 

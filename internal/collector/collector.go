@@ -64,6 +64,8 @@ type Collector struct {
 	RunID  int64
 	// Since skips files whose mtime is older; zero means no limit.
 	Since time.Time
+	// ExtractMedia moves inline images to ledger.media.
+	ExtractMedia bool
 }
 
 // Scan discovers sessions and compares their files with the ledger.
@@ -187,7 +189,7 @@ func (c *Collector) SyncSession(ctx context.Context, e SessionEntry) (SyncResult
 	parsed := a.Parse(ctx, e.Session, openDisk)
 	r, err := c.Store.Ingest(ctx, store.IngestInput{
 		HostID: c.HostID, RunID: c.RunID, Agent: a.Name(), Parser: a.Name(), ParserVersion: a.Version(),
-		Files: files, Parsed: parsed,
+		Files: files, Parsed: parsed, ExtractMedia: c.ExtractMedia,
 	})
 	if err != nil {
 		return res, err

@@ -126,3 +126,5 @@ must_not_define:
 - [FT-001](../features/FT-001-codex-ingest/README.md) — сбор сессий Codex.
 - [FT-002](../features/FT-002-content-search/README.md) — поиск сессий по
   метаданным и содержимому.
+- [FT-003](../features/FT-003-media-long-steps/README.md) — вынос картинок и
+  поиск по длинным шагам целиком.

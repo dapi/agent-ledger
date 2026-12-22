@@ -113,6 +113,7 @@ audience: humans_and_agents
 | `text_size` | `int` | размер полного текста шага в байтах; больше длины `preview` — текст обрезан |
 | `raw` | `jsonb` | исходная запись целиком |
 | `line` | `text` null | исходная строка, если она не является JSON |
+| `has_media` | `bool` | картинки записи вынесены в `media`, см. ниже |
 
 `meta` — запись, которую адаптер не классифицировал; она всё равно хранится.
 
@@ -137,24 +138,58 @@ audience: humans_and_agents
 
 Ищется прямо по `events.raw`, отдельной копии текста нет.
 
-- `ledger.search_doc(raw)` собирает документ шага: все строковые значения
-  записи, кроме зашифрованных рассуждений (`encrypted_content`), встроенных
-  данных `data:…` (картинки в base64) и служебных ключей (`id`, `call_id`,
-  `type`, `status`, `role`, `timestamp`). Документ обрезается до 100 000
-  символов, потому что `tsvector` ограничен 1 МБ.
+- `ledger.search_doc_full(raw)` собирает документ шага: все строковые
+  значения записи, кроме зашифрованных рассуждений (`encrypted_content`) и
+  служебных ключей (`id`, `call_id`, `type`, `status`, `role`, `timestamp`),
+  с вырезанными встроенными данными `data:…` (картинки в base64 или ссылки на
+  вынесенные картинки), где бы они ни стояли.
+- `ledger.search_doc(raw)` — первые 100 000 символов документа: `tsvector`
+  ограничен 1 МБ, и такая часть помещается в него с запасом.
 - `ledger.search_tsv(raw)` — `to_tsvector('russian', …)`: кириллица
   стеммится как русский, латиница — как английский.
 - Индекс `events_content_fts` — GIN по `ledger.search_tsv(raw)` только для
   видов `user`, `assistant`, `thinking`, `tool_call`, `tool_output`, `note`.
   Записи `meta` (в том числе сжатая история `compacted`, повторяющая
   разговор) в поиск не входят.
-- Поиск подстроки идёт по тому же документу без индекса.
+- Длинные шаги (длиннее 100 000 символов) режутся на части по 100 000
+  символов. Часть 0 покрыта индексом выше, части 1 и дальше лежат в
+  `ledger.event_parts` (`session_id`, `seq`, `part`, `tsv`, индекс GIN) и
+  заполняются `ledger.fill_event_parts(session_id)` при каждой загрузке
+  сессии. Часть начинается на 200 символов раньше границы, чтобы фраза на
+  стыке находилась. Поиск по словам объединяет совпадения из обоих мест, а
+  выдержка берётся из совпавшей части (`ledger_api.content_snippet`).
+- Поиск подстроки идёт по полному документу `search_doc_full`, без индекса и
+  без ограничения длины.
 
 Шаги без `raw` (не-JSON строки и записи больше 128 МиБ) в поиск по
 содержимому не попадают.
 
 Таблица фрагментов и векторный индекс — эпик
 [EP-001](../epics/EP-001-vector-search/README.md).
+
+### Картинки
+
+Агенты кладут картинки (скриншоты, вложения) прямо в записи строкой
+`data:image/…;base64,…`. С настройкой `[storage] extract_images = true` (по
+умолчанию выключена) каждая картинка при загрузке сохраняется один раз в
+`ledger.media`, а в `raw` на её месте остаётся ссылка
+`data:<mime>;ledger-sha256,<hex>`; у шага ставится `has_media`.
+
+| Колонка `media` | Тип | Смысл |
+| --- | --- | --- |
+| `sha256` | `bytea` PK | хеш декодированных байтов, повторы хранятся один раз |
+| `mime` | `text` | `image/png`, `image/jpeg`, … |
+| `size_bytes` | `int` | |
+| `data` | `bytea` | байты картинки, без сжатия базой (`STORAGE EXTERNAL`) |
+
+- Выносятся только картинки, чей base64 кодируется обратно в тот же текст;
+  поэтому `ledger.inline_media` восстанавливает запись в точности. Остальные
+  остаются в `raw` как есть.
+- Запись, в тексте которой уже есть строка вида ссылки, не трогается, чтобы
+  восстановление не изменило её текст.
+- Картинки короче 256 символов base64 не выносятся.
+- Байты исходного файла в `blob_chunks` от этой настройки не зависят.
+- Включение настройки действует на сессии, загруженные после него.
 
 ### Служебные таблицы
 
@@ -173,7 +208,8 @@ audience: humans_and_agents
 | --- | --- |
 | `ledger_api.sessions` | `session_id`, `engine` (= `agent`), `native_id`, `host`, `project_path`, `cwd`, `title`, `model`, `started_ts`, `last_event_ts`, `parent_session_id`, `size_bytes`, `file_modified`, `source_paths`, `local_state`, счётчики токенов и вызовов |
 | `ledger_api.timeline` | `session_id`, `index` (= `seq`), `kind`, `summary`, `detail` (= `preview`), `detail_size` (= `text_size`), `timestamp`, `error`, `turn_id`, `call_id`, `tool_name`, `source_line_no` |
-| `ledger_api.session_log` | `session_id`, `source_path`, `line_no`, `line` (`raw::text`, для не-JSON записей — исходная строка) — текст лога для материализации в кэш клиента |
+| `ledger_api.session_log` | `session_id`, `source_path`, `line_no`, `line` (`raw::text` с возвращёнными на место картинками, для не-JSON записей — исходная строка) — текст лога для материализации в кэш клиента |
+| `ledger_api.media` | вынесенные картинки: `sha256`, `mime`, `size_bytes`, `data` |
 | `ledger_api.blob_chunks` | точные байты файла по частям, для побайтного восстановления |
 | `ledger_api.find_sessions(query, content, contains, agent, host, project, errors_only, lim, off)` | поиск сессий по правилам [cli.md](cli.md#поиск): `ord`, `session_id`, `hits`, `hit_seq`, `snippet`; остальные поля — соединением с `ledger_api.sessions` по `session_id` |
 

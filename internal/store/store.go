@@ -272,6 +272,8 @@ type IngestInput struct {
 	ParserVersion int
 	Files         []IngestFile
 	Parsed        adapter.Parsed
+	// ExtractMedia moves inline base64 images from raw to ledger.media.
+	ExtractMedia bool
 }
 
 // IngestResult summarizes an ingested session.
@@ -312,15 +314,18 @@ func (s *Store) Ingest(ctx context.Context, in IngestInput) (IngestResult, error
 	// after the whole stream has been parsed.
 	if _, err := tx.Exec(ctx, `CREATE TEMP TABLE tmp_events (
 			seq int, source_file_id bigint, source_line_no int, ts timestamptz, kind text,
-			turn_id text, call_id text, tool_name text, is_error boolean, summary text, preview text, text_size int, raw jsonb, line text
+			turn_id text, call_id text, tool_name text, is_error boolean, summary text, preview text, text_size int, raw jsonb, line text, has_media boolean
 		) ON COMMIT DROP`); err != nil {
 		return res, err
 	}
-	src := &eventSource{fileIDs: fileIDs}
+	src := &eventSource{ctx: ctx, fileIDs: fileIDs}
+	if in.ExtractMedia {
+		src.media = &mediaWriter{pool: s.Pool, seen: map[[32]byte]bool{}}
+	}
 	src.next, src.stop = iter.Pull2(in.Parsed.Events)
 	defer src.stop()
 	n, err := tx.CopyFrom(ctx, pgx.Identifier{"tmp_events"},
-		[]string{"seq", "source_file_id", "source_line_no", "ts", "kind", "turn_id", "call_id", "tool_name", "is_error", "summary", "preview", "text_size", "raw", "line"}, src)
+		[]string{"seq", "source_file_id", "source_line_no", "ts", "kind", "turn_id", "call_id", "tool_name", "is_error", "summary", "preview", "text_size", "raw", "line", "has_media"}, src)
 	if err != nil {
 		return res, err
 	}
@@ -371,11 +376,16 @@ func (s *Store) Ingest(ctx context.Context, in IngestInput) (IngestResult, error
 		return res, err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO ledger.events (session_id, seq, source_file_id, source_line_no, ts, kind,
-			turn_id, call_id, tool_name, is_error, summary, preview, text_size, raw, line)
+			turn_id, call_id, tool_name, is_error, summary, preview, text_size, raw, line, has_media)
 		SELECT $1, seq, source_file_id, source_line_no, ts, kind, turn_id, call_id, tool_name, is_error, summary,
-		       preview, text_size, raw, line
+		       preview, text_size, raw, line, has_media
 		  FROM tmp_events`, res.SessionID); err != nil {
 		return res, err
+	}
+	if len(src.long) > 0 {
+		if _, err := tx.Exec(ctx, `SELECT ledger.fill_event_parts($1, $2)`, res.SessionID, src.long); err != nil {
+			return res, err
+		}
 	}
 	res.Events = int(n)
 	return res, tx.Commit(ctx)
@@ -394,7 +404,10 @@ func SearchText(info adapter.SessionInfo, paths []string) string {
 }
 
 type eventSource struct {
+	ctx     context.Context
+	media   *mediaWriter
 	fileIDs map[string]int64
+	long    []int32 // seq of records that may need event_parts
 	next    func() (adapter.Event, error, bool)
 	stop    func()
 	seq     int
@@ -412,24 +425,39 @@ func (e *eventSource) Next() bool {
 		return false
 	}
 	var raw, line any
+	hasMedia := false
 	switch {
 	case ev.Raw == nil:
 		// Not JSON: the line itself is the record.
 		line = clean(ev.Text)
 	case len(ev.Raw) <= MaxRawBytes:
-		raw = string(cleanJSON(ev.Raw))
+		rec := cleanJSON(ev.Raw)
+		if e.media != nil {
+			if rec, hasMedia, err = e.media.extract(e.ctx, rec); err != nil {
+				e.err = err
+				return false
+			}
+		}
+		raw = string(rec)
+		// A document is never longer than its JSON record.
+		if len(rec) > PartChars {
+			e.long = append(e.long, int32(e.seq))
+		}
 	}
 	// jsonb values are limited to ~255 MB; oversized records keep only their
 	// exact bytes in the blob.
 	text := clean(ev.Text)
 	e.row = []any{e.seq, e.fileIDs[ev.FilePath], ev.SourceLineNo, ev.TS, ev.Kind, nullStr(ev.TurnID), nullStr(ev.CallID),
-		nullStr(ev.ToolName), ev.IsError, clean(ev.Summary), Preview(text), len(text), raw, line}
+		nullStr(ev.ToolName), ev.IsError, clean(ev.Summary), Preview(text), len(text), raw, line, hasMedia}
 	e.seq++
 	return true
 }
 
 func (e *eventSource) Values() ([]any, error) { return e.row, nil }
 func (e *eventSource) Err() error             { return e.err }
+
+// PartChars is the length of a content-search part (ledger.part_text).
+const PartChars = 100000
 
 // PreviewRunes is the length of events.preview; the full content stays in
 // raw (or line) and in the blob.

@@ -321,7 +321,7 @@ func (a *app) prepare(ctx context.Context, sel selection) (*store.Store, *collec
 		s.Close()
 		return nil, nil, nil, err
 	}
-	return s, &collector.Collector{Store: s, HostID: hostID, Since: since}, sources, nil
+	return s, &collector.Collector{Store: s, HostID: hostID, Since: since, ExtractMedia: a.cfg.Storage.ExtractImages}, sources, nil
 }
 
 func (a *app) scan(ctx context.Context, args []string) (int, error) {

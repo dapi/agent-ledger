@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -393,5 +394,118 @@ func TestSearch(t *testing.T) {
 	}
 	if code, _, _ := e.run("search", "--limit", "0"); code != ExitUsage {
 		t.Fatalf("zero limit: exit %d", code)
+	}
+}
+
+// writeSession writes a synthetic Codex session with the given records
+// after its session_meta.
+func (e *env) writeSession(id string, records ...string) {
+	e.t.Helper()
+	lines := append([]string{`{"timestamp":"2026-01-04T00:00:00.000Z","type":"session_meta","payload":{"id":"` + id + `","cwd":"/work/long"}}`}, records...)
+	day := filepath.Join(e.root, "2026", "01", "04")
+	os.MkdirAll(day, 0o700)
+	if err := os.WriteFile(filepath.Join(day, "rollout-2026-01-04T00-00-00-"+id+".jsonl"), []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func output(seq int, text string) string {
+	return fmt.Sprintf(`{"timestamp":"2026-01-04T00:00:%02d.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"c%d","output":%q}}`, seq, seq, text)
+}
+
+func TestSearchLongSteps(t *testing.T) {
+	e := setup(t)
+	// The phrase crosses character 100 000; the deep word sits in the third
+	// part of a 260 000 character step.
+	boundary := strings.Repeat("x ", 49995) + "граничная фраза " + strings.Repeat("y ", 100)
+	deep := strings.Repeat("z ", 125000) + "глубинноеслово" + strings.Repeat(" z", 5000)
+	e.writeSession("66666666-2222-3333-4444-555555555555", output(1, boundary), output(2, deep))
+	e.run("migrate")
+	if code, out, errs := e.run("sync"); code != ExitOK {
+		t.Fatalf("sync: %d\n%s\n%s", code, out, errs)
+	}
+	if n := e.count(`SELECT count(*) FROM ledger.event_parts`); n != 3 {
+		t.Fatalf("event parts = %d, want 1 + 2", n)
+	}
+	// Neither query matches the indexed first part of its step.
+	if n := e.count(`SELECT count(*) FROM ledger.events WHERE ledger.search_tsv(raw) @@ websearch_to_tsquery('russian', '"граничная фраза" or глубинноеслово')`); n != 0 {
+		t.Fatalf("first parts match = %d", n)
+	}
+	for _, q := range []string{`"граничная фраза"`, "глубинноеслово"} {
+		hits := e.search("--text", q)
+		if len(hits) != 1 || *hits[0].Hits != 1 || !strings.Contains(*hits[0].Snippet, "«") {
+			t.Fatalf("--text %s: %+v", q, hits)
+		}
+	}
+	if hits := e.search("--substring", "ГЛУБИННОЕСЛОВО"); len(hits) != 1 || !strings.Contains(*hits[0].Snippet, "глубинноеслово") {
+		t.Fatalf("--substring past the first part: %+v", hits)
+	}
+	// Re-ingesting a changed session replaces its parts.
+	e.writeSession("66666666-2222-3333-4444-555555555555", output(1, "short"))
+	if code, _, errs := e.run("sync"); code != ExitOK {
+		t.Fatalf("resync: %s", errs)
+	}
+	if n := e.count(`SELECT count(*) FROM ledger.event_parts`); n != 0 {
+		t.Fatalf("event parts after resync = %d", n)
+	}
+}
+
+func TestExtractImages(t *testing.T) {
+	img := make([]byte, 600)
+	for i := range img {
+		img[i] = byte(i * 7)
+	}
+	b64 := base64.StdEncoding.EncodeToString(img)
+	url := "data:image/png;base64," + b64
+	fake := "data:image/png;ledger-sha256," + strings.Repeat("ab", 32)
+	records := []string{
+		`{"timestamp":"2026-01-04T00:00:01.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"смотри"},{"type":"input_image","image_url":"` + url + `"}]}}`,
+		output(2, "screenshot: "+url+" done"),
+		// Already holds a reference-like text: left as is.
+		output(3, fake+" "+url),
+		// Not canonical base64 (missing padding): left inline.
+		output(4, "data:image/png;base64,"+strings.TrimRight(base64.StdEncoding.EncodeToString(img[:599]), "=")),
+	}
+
+	for _, extract := range []bool{false, true} {
+		t.Run(fmt.Sprint("extract=", extract), func(t *testing.T) {
+			e := setup(t)
+			if extract {
+				f, _ := os.OpenFile(e.config, os.O_APPEND|os.O_WRONLY, 0)
+				f.WriteString("[storage]\nextract_images = true\n")
+				f.Close()
+			}
+			e.writeSession("55555555-2222-3333-4444-555555555555", records...)
+			e.run("migrate")
+			if code, out, errs := e.run("sync"); code != ExitOK {
+				t.Fatalf("sync: %d\n%s\n%s", code, out, errs)
+			}
+			wantMedia, wantMoved := 0, 0
+			if extract {
+				wantMedia, wantMoved = 1, 2
+			}
+			if n := e.count(`SELECT count(*) FROM ledger.media`); n != wantMedia {
+				t.Fatalf("media rows = %d, want %d", n, wantMedia)
+			}
+			if n := e.count(`SELECT count(*) FROM ledger.events WHERE has_media`); n != wantMoved {
+				t.Fatalf("events with media = %d, want %d", n, wantMoved)
+			}
+			if n := e.count(`SELECT count(*) FROM ledger.events WHERE strpos(raw::text, $1) > 0`, b64); n != 3-wantMoved {
+				t.Fatalf("records with inline image = %d", n)
+			}
+			// The log handed to clients is the same either way.
+			if n := e.count(`SELECT count(*) FROM ledger_api.session_log WHERE strpos(line, $1) > 0`, url); n != 3 {
+				t.Fatalf("session_log lines with the image = %d", n)
+			}
+			if n := e.count(`SELECT count(*) FROM ledger_api.session_log WHERE strpos(line, ';ledger-sha256,') > 0`); n != 1 {
+				t.Fatalf("session_log lines with a reference = %d", n)
+			}
+			if hits := e.search("--substring", b64[:40]); len(hits) != 0 {
+				t.Fatalf("image found by substring: %+v", hits)
+			}
+			if hits := e.search("--text", "screenshot"); len(hits) != 1 {
+				t.Fatalf("text next to the image: %+v", hits)
+			}
+		})
 	}
 }
