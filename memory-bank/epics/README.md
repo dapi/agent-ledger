@@ -44,4 +44,4 @@ audience: humans_and_agents
 
 ## Instantiated Epics
 
-- [EP-001: Vector Search](EP-001-vector-search/README.md) — векторный и полнотекстовый поиск по содержимому сессий (`parked`).
+- [EP-001: Vector Search](EP-001-vector-search/README.md) — векторный (смысловой) поиск по содержимому сессий (`parked`).

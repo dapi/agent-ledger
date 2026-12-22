@@ -287,3 +287,111 @@ func TestCutoff(t *testing.T) {
 		t.Error("expected error")
 	}
 }
+
+type hit struct {
+	NativeID string  `json:"native_id"`
+	Hits     *int64  `json:"hits"`
+	Snippet  *string `json:"snippet"`
+}
+
+func (e *env) search(args ...string) []hit {
+	e.t.Helper()
+	var hits []hit
+	e.mustJSON(&hits, append([]string{"search"}, args...)...)
+	return hits
+}
+
+func ids(hits []hit) string {
+	var s []string
+	for _, h := range hits {
+		s = append(s, h.NativeID[:8])
+	}
+	return strings.Join(s, ",")
+}
+
+func TestSearch(t *testing.T) {
+	e := setup(t)
+	e.writeSessions()
+	// A third session with noise that must stay out of content search and a
+	// tool output longer than the preview.
+	long := strings.Repeat("я", store.PreviewRunes+904)
+	lines := []string{
+		`{"timestamp":"2026-01-03T00:00:00.000Z","type":"session_meta","payload":{"id":"77777777-2222-3333-4444-555555555555","cwd":"/work/other"}}`,
+		`{"timestamp":"2026-01-03T00:00:01.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Разбери логи деплоя"},{"type":"input_image","image_url":"data:image/png;base64,UVVKRFJFVkdSMGc9"}]}}`,
+		`{"timestamp":"2026-01-03T00:00:02.000Z","type":"response_item","payload":{"type":"reasoning","summary":[],"encrypted_content":"cipherblobtoken"}}`,
+		`{"timestamp":"2026-01-03T00:00:03.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"c9","output":"` + long + ` tailmarker"}}`,
+		`{"timestamp":"2026-01-03T00:00:04.000Z","type":"world_state","payload":{"note":"metaonlyword"}}`,
+	}
+	day := filepath.Join(e.root, "2026", "01", "03")
+	os.MkdirAll(day, 0o700)
+	os.WriteFile(filepath.Join(day, "rollout-2026-01-03T00-00-00-77777777-2222-3333-4444-555555555555.jsonl"), []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+	e.run("migrate")
+	if code, out, errs := e.run("sync"); code != ExitOK {
+		t.Fatalf("sync: %d\n%s\n%s", code, out, errs)
+	}
+
+	// The preview is cut; the full text stays in raw.
+	if n := e.count(`SELECT count(*) FROM ledger.events WHERE kind = 'tool_output' AND length(preview) = $1
+		AND text_size = octet_length(raw->'payload'->>'output') AND raw::text LIKE '%tailmarker%'`, store.PreviewRunes); n != 1 {
+		t.Fatalf("cut previews = %d", n)
+	}
+
+	cases := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"metadata, newest first", []string{"ПОЧИНИ"}, "11111111,99999999"},
+		{"metadata by id", []string{"99999999"}, "99999999"},
+		{"metadata by path", []string{"2026-01-03t00"}, "77777777"},
+		{"no query lists all", nil, "77777777,11111111,99999999"},
+		{"agent filter", []string{"--agent", "nope"}, ""},
+		{"host filter", []string{"--host", "other-host"}, ""},
+		{"host filter match", []string{"--host", "test-host", "--limit", "1"}, "77777777"},
+		{"project filter", []string{"--project", "OTHER"}, "77777777"},
+		{"errors only", []string{"--errors-only"}, "11111111,99999999"},
+		{"offset", []string{"--offset", "2"}, "99999999"},
+		{"text with morphology", []string{"--text", "миграция"}, "11111111,99999999"},
+		{"text in tool output", []string{"--text", "FAIL"}, "11111111,99999999"},
+		{"text in tool arguments", []string{"--text", `"go test"`}, "11111111,99999999"},
+		{"text and metadata", []string{"99999999", "--text", "миграция"}, "99999999"},
+		{"text excludes word", []string{"--text", "логи -деплоя"}, ""},
+		{"text or", []string{"--text", "логи or миграция"}, "77777777,11111111,99999999"},
+		{"encrypted content is not indexed", []string{"--text", "cipherblobtoken"}, ""},
+		{"inline images are not indexed", []string{"--substring", "UVVKRFJFVkdSMGc9"}, ""},
+		{"meta records are not searched", []string{"--text", "metaonlyword"}, ""},
+		{"substring", []string{"--substring", "GO TEST ./"}, "11111111,99999999"},
+		{"substring escapes like", []string{"--substring", "go_test"}, ""},
+		{"substring after the preview", []string{"--substring", "tailmarker"}, "77777777"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := ids(e.search(c.args...)); got != c.want {
+				t.Fatalf("search %q = %q, want %q", c.args, got, c.want)
+			}
+		})
+	}
+
+	hits := e.search("--text", "миграция", "--agent", "codex")
+	if len(hits) != 2 || hits[0].Hits == nil || *hits[0].Hits != 1 || hits[0].Snippet == nil || !strings.Contains(*hits[0].Snippet, "«миграции»") {
+		t.Fatalf("hit details: %+v", hits)
+	}
+	if hits := e.search("--substring", "tailmarker"); hits[0].Snippet == nil || !strings.Contains(*hits[0].Snippet, "я tailmarker") {
+		t.Fatalf("substring snippet: %+v", hits)
+	}
+	if hits := e.search("ПОЧИНИ"); hits[0].Hits != nil || hits[0].Snippet != nil {
+		t.Fatalf("metadata search has content fields: %+v", hits[0])
+	}
+
+	// Text output and usage errors.
+	code, out, _ := e.run("search", "--text", "миграция")
+	if code != ExitOK || !strings.Contains(out, "HITS") || !strings.Contains(out, "Почини тест миграции") || !strings.Contains(out, "«миграции»") {
+		t.Fatalf("text output %d:\n%s", code, out)
+	}
+	if code, _, _ := e.run("search", "a", "b"); code != ExitUsage {
+		t.Fatalf("two queries: exit %d", code)
+	}
+	if code, _, _ := e.run("search", "--limit", "0"); code != ExitUsage {
+		t.Fatalf("zero limit: exit %d", code)
+	}
+}

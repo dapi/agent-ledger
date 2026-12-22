@@ -2,7 +2,7 @@
 title: "EP-001: Vector Search Proposal"
 doc_kind: epic
 doc_function: proposal
-purpose: "Epic Intake proposal: векторный и полнотекстовый поиск по содержимому сессий поверх первой версии agent-ledger."
+purpose: "Epic Intake proposal: векторный (смысловой) поиск по содержимому сессий поверх первой версии agent-ledger."
 derived_from:
   - ../../flows/epic.md
   - ../../prd/PRD-001-session-ledger.md
@@ -32,14 +32,15 @@ must_not_define:
 ## Problem
 
 Поиск первой версии ([cli.md](../../engineering/cli.md#поиск)) находит
-сессию только по метаданным: названию, идентификатору, дате, пути и проекту.
-Найти сессию по смыслу разговора («где мы чинили миграцию биллинга») нельзя.
+сессию по метаданным и по словам и подстрокам в содержимом шагов. Найти
+сессию по смыслу разговора, другими словами («где мы чинили миграцию
+биллинга»), нельзя.
 
 ## Observable Outcome
 
 `agent-ledger search` находит сессию по содержимому шагов в режимах
-полнотекстового, векторного и гибридного поиска и возвращает сессию и диапазон
-шагов.
+векторного и гибридного (вместе с полнотекстовым) поиска и возвращает
+сессию и диапазон шагов.
 
 ## Why Epic
 
@@ -51,8 +52,10 @@ must_not_define:
 
 - `BR-REQ-01` Таблица фрагментов `chunks` и производная от `events` нарезка.
 - `BR-REQ-02` Команда `index [--rebuild] [--limit n]` и шаг `index` в `run`.
-- `BR-REQ-03` Режимы `search --mode text|vector|hybrid` по содержимому.
-- `BR-REQ-04` Функции `ledger_api.search_text` и `ledger_api.search_vector`.
+- `BR-REQ-03` Режимы `search --vector q` и гибридный поверх существующего
+  `--text`.
+- `BR-REQ-04` Функция `ledger_api.search_vector`; гибридный режим — в
+  `ledger_api.find_sessions`.
 - `BR-REQ-05` Проверка качества по ADR-002 (recall@10 на 30–50 запросах).
 
 ## Rough Non-Scope
@@ -63,7 +66,6 @@ must_not_define:
 
 | Candidate | Outcome | Dependency / shared concern | Evidence |
 | --- | --- | --- | --- |
-| Полнотекстовый поиск по шагам | `search --mode text` по `events.text` | `tsvector` и GIN | — |
 | Фрагменты и эмбеддинги | `chunks` с векторами `vector(1024)` | сервер модели, ADR-002 | — |
 | Гибридный поиск | объединение текстового и векторного ранжирования | оба слайса выше | — |
 
@@ -77,8 +79,7 @@ must_not_define:
 | --- | --- | --- |
 | `id` | `bigserial` PK | |
 | `session_id`, `seq_from`, `seq_to` | | диапазон шагов |
-| `text` | `text` | обычно ход: сообщение пользователя и ответ; длинные выводы инструментов режутся |
-| `tsv` | `tsvector` generated | полнотекстовый поиск, GIN |
+| `text` | `text` | обычно ход: сообщение пользователя и ответ; длинные выводы инструментов режутся; строится из `events.raw` через `ledger.search_doc` |
 | `embedding` | `vector(1024)` null | HNSW, косинусная мера; требует `pgvector` |
 | `embedding_model` | `text` | точное имя и версия модели |
 | `created_at` | `timestamptz` | |
@@ -109,5 +110,5 @@ must_not_define:
 | Decision | `parked` |
 | Decision owner | product owner |
 | Decision reference | решение 2026-12-21 |
-| Rationale | первая версия ищет как ccbox, по метаданным; векторизация — отдельная инициатива |
+| Rationale | первая версия ищет как ccbox по метаданным и полнотекстово по содержимому ([FT-002](../../features/FT-002-content-search/README.md)); векторизация — отдельная инициатива |
 | Target route or review trigger | после выпуска первой версии с адаптерами Codex, Claude, pi и Kimi |

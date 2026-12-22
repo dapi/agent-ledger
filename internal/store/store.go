@@ -312,7 +312,7 @@ func (s *Store) Ingest(ctx context.Context, in IngestInput) (IngestResult, error
 	// after the whole stream has been parsed.
 	if _, err := tx.Exec(ctx, `CREATE TEMP TABLE tmp_events (
 			seq int, source_file_id bigint, source_line_no int, ts timestamptz, kind text,
-			turn_id text, call_id text, tool_name text, is_error boolean, summary text, text text, raw jsonb
+			turn_id text, call_id text, tool_name text, is_error boolean, summary text, preview text, text_size int, raw jsonb, line text
 		) ON COMMIT DROP`); err != nil {
 		return res, err
 	}
@@ -320,7 +320,7 @@ func (s *Store) Ingest(ctx context.Context, in IngestInput) (IngestResult, error
 	src.next, src.stop = iter.Pull2(in.Parsed.Events)
 	defer src.stop()
 	n, err := tx.CopyFrom(ctx, pgx.Identifier{"tmp_events"},
-		[]string{"seq", "source_file_id", "source_line_no", "ts", "kind", "turn_id", "call_id", "tool_name", "is_error", "summary", "text", "raw"}, src)
+		[]string{"seq", "source_file_id", "source_line_no", "ts", "kind", "turn_id", "call_id", "tool_name", "is_error", "summary", "preview", "text_size", "raw", "line"}, src)
 	if err != nil {
 		return res, err
 	}
@@ -371,8 +371,9 @@ func (s *Store) Ingest(ctx context.Context, in IngestInput) (IngestResult, error
 		return res, err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO ledger.events (session_id, seq, source_file_id, source_line_no, ts, kind,
-			turn_id, call_id, tool_name, is_error, summary, text, raw)
-		SELECT $1, seq, source_file_id, source_line_no, ts, kind, turn_id, call_id, tool_name, is_error, summary, text, raw
+			turn_id, call_id, tool_name, is_error, summary, preview, text_size, raw, line)
+		SELECT $1, seq, source_file_id, source_line_no, ts, kind, turn_id, call_id, tool_name, is_error, summary,
+		       preview, text_size, raw, line
 		  FROM tmp_events`, res.SessionID); err != nil {
 		return res, err
 	}
@@ -410,20 +411,41 @@ func (e *eventSource) Next() bool {
 		e.err = err
 		return false
 	}
-	var raw any
-	// jsonb values are limited to ~255 MB; oversized records keep only their
-	// exact bytes in the blob.
-	if ev.Raw != nil && len(ev.Raw) <= MaxRawBytes {
+	var raw, line any
+	switch {
+	case ev.Raw == nil:
+		// Not JSON: the line itself is the record.
+		line = clean(ev.Text)
+	case len(ev.Raw) <= MaxRawBytes:
 		raw = string(cleanJSON(ev.Raw))
 	}
+	// jsonb values are limited to ~255 MB; oversized records keep only their
+	// exact bytes in the blob.
+	text := clean(ev.Text)
 	e.row = []any{e.seq, e.fileIDs[ev.FilePath], ev.SourceLineNo, ev.TS, ev.Kind, nullStr(ev.TurnID), nullStr(ev.CallID),
-		nullStr(ev.ToolName), ev.IsError, clean(ev.Summary), clean(ev.Text), raw}
+		nullStr(ev.ToolName), ev.IsError, clean(ev.Summary), Preview(text), len(text), raw, line}
 	e.seq++
 	return true
 }
 
 func (e *eventSource) Values() ([]any, error) { return e.row, nil }
 func (e *eventSource) Err() error             { return e.err }
+
+// PreviewRunes is the length of events.preview; the full content stays in
+// raw (or line) and in the blob.
+const PreviewRunes = 4096
+
+// Preview cuts text to PreviewRunes runes.
+func Preview(s string) string {
+	n := 0
+	for i := range s {
+		if n == PreviewRunes {
+			return s[:i]
+		}
+		n++
+	}
+	return s
+}
 
 // clean makes text storable in a PostgreSQL text column.
 func clean(s string) string {

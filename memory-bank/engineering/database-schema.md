@@ -109,15 +109,21 @@ audience: humans_and_agents
 | `turn_id`, `call_id`, `tool_name` | `text` null | |
 | `is_error` | `bool` null | для `tool_output` |
 | `summary` | `text` | короткая строка для списка |
-| `text` | `text` | полный текст шага |
+| `preview` | `text` | начало текста шага, до 4096 символов: сообщение, аргументы вызова, вывод инструмента |
+| `text_size` | `int` | размер полного текста шага в байтах; больше длины `preview` — текст обрезан |
 | `raw` | `jsonb` | исходная запись целиком |
+| `line` | `text` null | исходная строка, если она не является JSON |
 
 `meta` — запись, которую адаптер не классифицировал; она всё равно хранится.
 
-`raw` пуст в двух случаях: запись не является JSON (её текст лежит в `text`)
-или длиннее 128 МиБ (jsonb ограничен ~255 МБ). Точные байты в обоих случаях
-остаются в `blob_chunks`. При записи в `raw` и `text` недопустимые для
-PostgreSQL `\u0000` и неверный UTF-8 заменяются на `U+FFFD`.
+Полный текст шага отдельно не хранится: он уже есть в `raw`, а `preview`
+нужен только для показа ленты шагов. Так база меньше примерно на четверть
+(замер в [FT-002](../features/FT-002-content-search/README.md)).
+
+`raw` пуст в двух случаях: запись не является JSON (она лежит в `line`) или
+длиннее 128 МиБ (jsonb ограничен ~255 МБ). Точные байты в обоих случаях
+остаются в `blob_chunks`. При записи в `raw`, `preview` и `line` недопустимые
+для PostgreSQL `\u0000` и неверный UTF-8 заменяются на `U+FFFD`.
 
 ### Поиск сессий
 
@@ -126,6 +132,26 @@ PostgreSQL `\u0000` и неверный UTF-8 заменяются на `U+FFFD`
 исходных файлов, `cwd` и `project_path`. Индекс — GIN с `gin_trgm_ops`, чтобы
 поиск подстроки (`LIKE '%…%'`) не перебирал все строки. Правила поиска — в
 [cli.md](cli.md#поиск).
+
+### Поиск по содержимому
+
+Ищется прямо по `events.raw`, отдельной копии текста нет.
+
+- `ledger.search_doc(raw)` собирает документ шага: все строковые значения
+  записи, кроме зашифрованных рассуждений (`encrypted_content`), встроенных
+  данных `data:…` (картинки в base64) и служебных ключей (`id`, `call_id`,
+  `type`, `status`, `role`, `timestamp`). Документ обрезается до 100 000
+  символов, потому что `tsvector` ограничен 1 МБ.
+- `ledger.search_tsv(raw)` — `to_tsvector('russian', …)`: кириллица
+  стеммится как русский, латиница — как английский.
+- Индекс `events_content_fts` — GIN по `ledger.search_tsv(raw)` только для
+  видов `user`, `assistant`, `thinking`, `tool_call`, `tool_output`, `note`.
+  Записи `meta` (в том числе сжатая история `compacted`, повторяющая
+  разговор) в поиск не входят.
+- Поиск подстроки идёт по тому же документу без индекса.
+
+Шаги без `raw` (не-JSON строки и записи больше 128 МиБ) в поиск по
+содержимому не попадают.
 
 Таблица фрагментов и векторный индекс — эпик
 [EP-001](../epics/EP-001-vector-search/README.md).
@@ -146,10 +172,10 @@ PostgreSQL `\u0000` и неверный UTF-8 заменяются на `U+FFFD`
 | Объект | Что отдаёт |
 | --- | --- |
 | `ledger_api.sessions` | `session_id`, `engine` (= `agent`), `native_id`, `host`, `project_path`, `cwd`, `title`, `model`, `started_ts`, `last_event_ts`, `parent_session_id`, `size_bytes`, `file_modified`, `source_paths`, `local_state`, счётчики токенов и вызовов |
-| `ledger_api.timeline` | `session_id`, `index` (= `seq`), `kind`, `summary`, `detail` (= `text`), `timestamp`, `error`, `turn_id`, `call_id`, `tool_name`, `source_line_no` |
-| `ledger_api.session_log` | `session_id`, `source_path`, `line_no`, `line` (`raw::text`, для не-JSON записей — `text`) — текст лога для материализации в кэш клиента |
+| `ledger_api.timeline` | `session_id`, `index` (= `seq`), `kind`, `summary`, `detail` (= `preview`), `detail_size` (= `text_size`), `timestamp`, `error`, `turn_id`, `call_id`, `tool_name`, `source_line_no` |
+| `ledger_api.session_log` | `session_id`, `source_path`, `line_no`, `line` (`raw::text`, для не-JSON записей — исходная строка) — текст лога для материализации в кэш клиента |
 | `ledger_api.blob_chunks` | точные байты файла по частям, для побайтного восстановления |
-| `ledger_api.find_sessions(query, agent, host, project, errors_only, lim, off)` | поиск сессий по правилам [cli.md](cli.md#поиск); строки `ledger_api.sessions` |
+| `ledger_api.find_sessions(query, content, contains, agent, host, project, errors_only, lim, off)` | поиск сессий по правилам [cli.md](cli.md#поиск): `ord`, `session_id`, `hits`, `hit_seq`, `snippet`; остальные поля — соединением с `ledger_api.sessions` по `session_id` |
 
 Поля `sessions` и `timeline` — надмножество `SessionSummary`, удалённого
 `Session` и `TimelineItem` ccbox (см.

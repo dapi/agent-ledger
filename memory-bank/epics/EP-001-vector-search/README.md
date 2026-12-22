@@ -2,7 +2,7 @@
 title: "EP-001: Vector Search"
 doc_kind: epic
 doc_function: index
-purpose: "Навигация и текущая lifecycle stage для EP-001: векторный и полнотекстовый поиск по содержимому сессий."
+purpose: "Навигация и текущая lifecycle stage для EP-001: векторный (смысловой) поиск по содержимому сессий."
 derived_from:
   - ../../flows/epic.md
   - brief.md

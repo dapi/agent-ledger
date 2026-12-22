@@ -51,11 +51,12 @@ func (g *globals) register(fs *flag.FlagSet) {
 }
 
 type app struct {
-	g      globals
-	cfg    config.Config
-	home   string
-	stdout io.Writer
-	stderr io.Writer
+	g       globals
+	hostSet bool // --host given on the command line
+	cfg     config.Config
+	home    string
+	stdout  io.Writer
+	stderr  io.Writer
 }
 
 type usageError struct{ error }
@@ -69,6 +70,7 @@ Commands:
   agents    list adapters and where they look for sessions
   scan      list local sessions and their state (new, changed, stored)
   sync      store new and changed sessions; re-running changes nothing
+  search    find sessions by metadata (like ccbox) or by content
   status    coverage per host and agent
 
 Global flags: --config, --dsn, --host, --json, -v/--verbose
@@ -88,6 +90,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		return ExitUsage
 	}
+	root.Visit(func(f *flag.Flag) { a.hostSet = a.hostSet || f.Name == "host" })
 	rest := root.Args()
 	if len(rest) == 0 {
 		fmt.Fprint(stderr, usage)
@@ -99,6 +102,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		"agents":  a.agents,
 		"scan":    a.scan,
 		"sync":    a.sync,
+		"search":  a.search,
 		"status":  a.status,
 	}
 	run, ok := commands[cmd]

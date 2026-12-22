@@ -54,8 +54,8 @@ must_not_define:
 
 ### Non-Scope
 
-- Адаптеры Claude, pi и Kimi; команды `verify`, `prune`, `run`, `reindex`,
-  `search` — следующие срезы.
+- Адаптеры Claude, pi и Kimi; команды `verify`, `prune`, `run`, `reindex`
+  — следующие срезы; `search` — [FT-002](../FT-002-content-search/README.md).
 - Создание ролей базы: это действие администратора кластера.
 
 ## Design Requirement Decision

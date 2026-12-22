@@ -16,8 +16,9 @@ to look a past session up.
 - is idempotent: re-running it never creates duplicates;
 - frees local disk space by pruning session files older than a month **only after** their copy
   in the database has been verified;
-- finds sessions by title, id, date, path or project, like ccbox does
-  (content and vector search are planned);
+- finds sessions by title, id, date, path or project, like ccbox does,
+  and by step contents with full-text or substring search (vector search is
+  planned);
 - documents its schema and a read-only access contract, so other tools
   (session browsers such as [ccbox](https://github.com/aileron-tech/ccbox), agent memory) can read the ledger instead of
   re-implementing collectors.
@@ -27,9 +28,9 @@ build on.
 
 ## Status
 
-Early development. Works today: `migrate`, `agents`, `scan`, `sync`, `status`
-and the Codex adapter. Next: Claude, pi and Kimi adapters, `verify`, `prune`,
-`run`, `search`. See the [initial PRD](memory-bank/prd/PRD-001-session-ledger.md).
+Early development. Works today: `migrate`, `agents`, `scan`, `sync`, `search`,
+`status` and the Codex adapter. Next: Claude, pi and Kimi adapters, `verify`,
+`prune`, `run`. See the [initial PRD](memory-bank/prd/PRD-001-session-ledger.md).
 
 ## Quick start
 
@@ -40,6 +41,8 @@ agent-ledger migrate        # create the schema (PostgreSQL 16+, pg_trgm)
 agent-ledger scan           # what is on this machine
 agent-ledger sync           # store new and changed sessions
 agent-ledger status
+agent-ledger search billing                      # title, id, date, path
+agent-ledger search --text '"connection refused"' # step contents
 ```
 
 Sessions are stored as is, secrets included: treat the database as secret.

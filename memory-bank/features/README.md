@@ -30,6 +30,7 @@ audience: humans_and_agents
 ## Instantiated Features
 
 - [FT-001: Codex Ingest Walking Skeleton](FT-001-codex-ingest/README.md) — каркас CLI, схема базы, адаптер Codex (`done`).
+- [FT-002: Session Search](FT-002-content-search/README.md) — поиск по метаданным как в ccbox и по содержимому шагов, `preview` вместо полного текста (`done`).
 
 ## Naming
 

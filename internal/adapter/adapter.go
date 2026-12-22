@@ -90,9 +90,12 @@ type Event struct {
 	ToolName     string
 	IsError      *bool
 	Summary      string
-	Text         string
-	// Raw is the record as JSON. Records that are not valid JSON are wrapped
-	// by the caller; the exact bytes always stay in the stored blob.
+	// Text is the step as plain text (message, arguments, tool output). The
+	// store keeps only its first PreviewRunes runes; content search reads Raw.
+	// For a record that is not JSON, Text is the whole line and Raw is nil.
+	Text string
+	// Raw is the record as JSON; the exact bytes always stay in the stored
+	// blob.
 	Raw json.RawMessage
 }
 
