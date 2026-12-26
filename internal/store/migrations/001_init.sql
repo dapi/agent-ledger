@@ -183,12 +183,14 @@ CREATE TABLE ledger.event_docs (
     seq        int NOT NULL,
     part       int NOT NULL,
     doc        text NOT NULL,
+    -- GIN rechecks candidates against this value. Keep doc for excerpts.
+    folded     text GENERATED ALWAYS AS (lower(doc)) STORED NOT NULL,
     tsv        tsvector GENERATED ALWAYS AS (to_tsvector('russian'::regconfig, doc)) STORED NOT NULL,
     PRIMARY KEY (session_id, seq, part),
     FOREIGN KEY (session_id, seq) REFERENCES ledger.events (session_id, seq) ON DELETE CASCADE
 );
 CREATE INDEX event_docs_fts ON ledger.event_docs USING gin (tsv);
-CREATE INDEX event_docs_trgm ON ledger.event_docs USING gin (doc gin_trgm_ops);
+CREATE INDEX event_docs_trgm ON ledger.event_docs USING gin (folded gin_trgm_ops);
 
 -- Ingest replaces the session's events (cascading to their documents)
 -- before calling this function. Extract the JSON text only once per step.
@@ -346,13 +348,13 @@ BEGIN
     IF coalesce(contains, '') <> '' THEN
       sql := sql || $q$
       (SELECT session_id, seq FROM ledger.event_docs
-        WHERE doc ILIKE '%' || ledger_api.like_escape($3) || '%'
+        WHERE folded LIKE '%' || ledger_api.like_escape(lower($3)) || '%'
        UNION ALL
        -- Needles longer than the overlap can span several parts. Check
        -- those steps once, identified by the presence of part 1.
        SELECT session_id, seq FROM ledger.event_docs
         WHERE length($3) > 200 AND part = 1
-          AND ledger.step_doc(session_id, seq) ILIKE '%' || ledger_api.like_escape($3) || '%')$q$;
+          AND lower(ledger.step_doc(session_id, seq)) LIKE '%' || ledger_api.like_escape(lower($3)) || '%')$q$;
     END IF;
     sql := sql || $q$),
     hit AS (

@@ -30,4 +30,4 @@ audience: humans_and_agents
 
 ## Instantiated Research
 
-В шаблонном репозитории этот каталог может быть пустым. Это нормально.
+- [R-001: Скорость первой страницы поиска](R-001-search-performance/README.md) — сравнение вариантов SQL после FT-004.

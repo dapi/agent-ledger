@@ -414,6 +414,26 @@ func output(seq int, text string) string {
 	return fmt.Sprintf(`{"timestamp":"2026-01-04T00:00:%02d.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"c%d","output":%q}}`, seq, seq, text)
 }
 
+// FT-005: matching ignores case, but preserves literal LIKE characters and
+// the original spelling in the excerpt.
+func TestSearchFoldedSubstring(t *testing.T) {
+	e := setup(t)
+	const marker = `ОтЧёТ%_\Build`
+	e.writeSession("66666666-2222-3333-4444-555555555555",
+		output(1, marker), output(2, `ОтЧёТxx_\Build`), output(3, `ОтЧёТ%x\Build`), output(4, "ОтЧёТ%_Build"))
+	e.mustJSON(&map[string][]int{}, "migrate")
+	e.mustJSON(&syncOut{}, "sync")
+
+	if n := e.count(`SELECT count(*) FROM ledger.event_docs WHERE doc = $1 AND folded = $2`, marker, strings.ToLower(marker)); n != 1 {
+		t.Fatalf("stored folded documents = %d", n)
+	}
+	hits := e.search("--substring", `оТчЁт%_\BUILD`)
+	if len(hits) != 1 || hits[0].Hits == nil || *hits[0].Hits != 1 ||
+		hits[0].Snippet == nil || *hits[0].Snippet != marker {
+		t.Fatalf("literal case-insensitive substring: %+v", hits)
+	}
+}
+
 func TestSearchLongSteps(t *testing.T) {
 	e := setup(t)
 	// The phrase crosses character 100 000; the deep word sits in the third
@@ -442,14 +462,14 @@ func TestSearchLongSteps(t *testing.T) {
 		t.Fatalf("--substring past the first part: %+v", hits)
 	}
 	// Re-ingesting a changed session replaces its parts.
-	e.writeSession("66666666-2222-3333-4444-555555555555", output(1, "short"))
+	e.writeSession("66666666-2222-3333-4444-555555555555", output(1, "Short"))
 	if code, _, errs := e.run("sync"); code != ExitOK {
 		t.Fatalf("resync: %s", errs)
 	}
 	if n := e.count(`SELECT count(*) FROM ledger.event_docs WHERE part > 0`); n != 0 {
 		t.Fatalf("event parts after resync = %d", n)
 	}
-	if n := e.count(`SELECT count(*) FROM ledger.event_docs WHERE part = 0 AND doc = 'short'`); n != 1 {
+	if n := e.count(`SELECT count(*) FROM ledger.event_docs WHERE part = 0 AND doc = 'Short' AND folded = 'short'`); n != 1 {
 		t.Fatalf("replacement documents = %d", n)
 	}
 	if hits := e.search("--substring", "глубинноеслово"); len(hits) != 0 {

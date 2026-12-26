@@ -129,3 +129,4 @@ must_not_define:
 - [FT-003](../features/FT-003-media-long-steps/README.md) — вынос картинок и
   поиск по длинным шагам целиком.
 - [FT-004](../features/FT-004-content-search-storage/README.md) — индексация текста шагов для поиска по словам и подстроке.
+- [FT-005](../features/FT-005-folded-substring/README.md) — ускорение поиска подстроки с сохранением исходного написания в выдержках.
