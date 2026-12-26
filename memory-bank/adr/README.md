@@ -80,4 +80,4 @@ ADR после acceptance по мере выполнения downstream work.
 
 - [ADR-001](ADR-001-session-step-storage.md) — хранение шагов сессии: точные байты файла и строка на шаг (`accepted`).
 - [ADR-002](ADR-002-embedding-model.md) — модель эмбеддингов и размерность 1024, выбор по FPF; применяется в EP-001 (`accepted`).
-- [ADR-003](ADR-003-content-search-storage.md) — хранение текста шагов и триграммный индекс для поиска по содержимому, смещение в скорость (`proposed`).
+- [ADR-003](ADR-003-content-search-storage.md) — хранение текста шагов и триграммный индекс для поиска по содержимому, смещение в скорость (`accepted`).

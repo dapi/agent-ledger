@@ -10,7 +10,7 @@ derived_from:
   - ../features/FT-002-content-search/brief.md
   - ../features/FT-003-media-long-steps/brief.md
 status: active
-decision_status: proposed
+decision_status: accepted
 date: 2026-12-22
 decision_makers:
   - Product owner
