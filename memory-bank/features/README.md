@@ -32,6 +32,7 @@ audience: humans_and_agents
 - [FT-001: Codex Ingest Walking Skeleton](FT-001-codex-ingest/README.md) — каркас CLI, схема базы, адаптер Codex (`done`).
 - [FT-002: Session Search](FT-002-content-search/README.md) — поиск по метаданным как в ccbox и по содержимому шагов, `preview` вместо полного текста (`done`).
 - [FT-003: Images and Long Steps](FT-003-media-long-steps/README.md) — необязательный вынос картинок в `ledger.media`, поиск по длинным шагам целиком (`done`).
+- [FT-004: Хранение текста для поиска](FT-004-content-search-storage/README.md) — сохранённые части шагов, индексы для слов и подстрок, замеры ADR-003 (`done`, цели замера превышены).
 
 ## Naming
 

@@ -382,10 +382,8 @@ func (s *Store) Ingest(ctx context.Context, in IngestInput) (IngestResult, error
 		  FROM tmp_events`, res.SessionID); err != nil {
 		return res, err
 	}
-	if len(src.long) > 0 {
-		if _, err := tx.Exec(ctx, `SELECT ledger.fill_event_parts($1, $2)`, res.SessionID, src.long); err != nil {
-			return res, err
-		}
+	if _, err := tx.Exec(ctx, `SELECT ledger.fill_event_docs($1)`, res.SessionID); err != nil {
+		return res, err
 	}
 	res.Events = int(n)
 	return res, tx.Commit(ctx)
@@ -407,7 +405,6 @@ type eventSource struct {
 	ctx     context.Context
 	media   *mediaWriter
 	fileIDs map[string]int64
-	long    []int32 // seq of records that may need event_parts
 	next    func() (adapter.Event, error, bool)
 	stop    func()
 	seq     int
@@ -439,10 +436,6 @@ func (e *eventSource) Next() bool {
 			}
 		}
 		raw = string(rec)
-		// A document is never longer than its JSON record.
-		if len(rec) > PartChars {
-			e.long = append(e.long, int32(e.seq))
-		}
 	}
 	// jsonb values are limited to ~255 MB; oversized records keep only their
 	// exact bytes in the blob.
@@ -455,9 +448,6 @@ func (e *eventSource) Next() bool {
 
 func (e *eventSource) Values() ([]any, error) { return e.row, nil }
 func (e *eventSource) Err() error             { return e.err }
-
-// PartChars is the length of a content-search part (ledger.part_text).
-const PartChars = 100000
 
 // PreviewRunes is the length of events.preview; the full content stays in
 // raw (or line) and in the blob.

@@ -176,58 +176,43 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
               '{}', true) AS v) x
 $$;
 
--- A tsvector is limited to 1 MB, so the index covers the first part of a
--- step (100 000 characters); longer steps get their other parts in
--- ledger.event_parts.
-CREATE FUNCTION ledger.search_doc(raw jsonb) RETURNS text
-LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
-  SELECT left(ledger.search_doc_full(raw), 100000)
-$$;
-
--- The russian configuration stems Cyrillic words as Russian and ASCII words
--- as English.
-CREATE FUNCTION ledger.search_tsv(raw jsonb) RETURNS tsvector
-LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
-  SELECT to_tsvector('russian'::regconfig, ledger.search_doc(raw))
-$$;
-
--- Kinds whose content is searched; keep in sync with ledger_api.find_sessions.
-CREATE INDEX events_content_fts ON ledger.events USING gin (ledger.search_tsv(raw))
- WHERE kind IN ('user', 'assistant', 'thinking', 'tool_call', 'tool_output', 'note');
-
--- Parts 1.. of steps longer than 100 000 characters (part 0 is in
--- events_content_fts). Part n starts 200 characters before character
--- n * 100 000 so that phrases across a boundary are found.
-CREATE TABLE ledger.event_parts (
+-- One searchable document per step part (ADR-003). Keep each tsvector
+-- below 1 MB. Part n > 0 includes the last 200 characters of part n - 1.
+CREATE TABLE ledger.event_docs (
     session_id uuid NOT NULL,
     seq        int NOT NULL,
     part       int NOT NULL,
-    tsv        tsvector NOT NULL,
+    doc        text NOT NULL,
+    tsv        tsvector GENERATED ALWAYS AS (to_tsvector('russian'::regconfig, doc)) STORED NOT NULL,
     PRIMARY KEY (session_id, seq, part),
     FOREIGN KEY (session_id, seq) REFERENCES ledger.events (session_id, seq) ON DELETE CASCADE
 );
-CREATE INDEX event_parts_fts ON ledger.event_parts USING gin (tsv);
+CREATE INDEX event_docs_fts ON ledger.event_docs USING gin (tsv);
+CREATE INDEX event_docs_trgm ON ledger.event_docs USING gin (doc gin_trgm_ops);
 
-CREATE FUNCTION ledger.part_text(doc text, part int) RETURNS text
-LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
-  SELECT CASE WHEN part = 0 THEN left(doc, 100000)
-              ELSE substr(doc, part * 100000 - 199, 100200) END
+-- Ingest replaces the session's events (cascading to their documents)
+-- before calling this function. Extract the JSON text only once per step.
+CREATE FUNCTION ledger.fill_event_docs(sid uuid) RETURNS void
+LANGUAGE sql VOLATILE AS $$
+  WITH docs AS MATERIALIZED (
+    SELECT seq, ledger.search_doc_full(raw) AS doc
+      FROM ledger.events
+     WHERE session_id = sid AND raw IS NOT NULL
+       AND kind IN ('user', 'assistant', 'thinking', 'tool_call', 'tool_output', 'note')
+  )
+  INSERT INTO ledger.event_docs (session_id, seq, part, doc)
+  SELECT sid, seq, n, CASE WHEN n = 0 THEN left(doc, 100000)
+                           ELSE substr(doc, n * 100000 - 199, 100200) END
+    FROM docs
+    CROSS JOIN LATERAL generate_series(0, (length(doc) - 1) / 100000) AS n
 $$;
 
--- Called after a session's events are written, with the seq of every
--- searchable record longer than 100 000 bytes.
-CREATE FUNCTION ledger.fill_event_parts(sid uuid, seqs int[]) RETURNS int
-LANGUAGE sql VOLATILE AS $$
-  WITH ins AS (
-    INSERT INTO ledger.event_parts (session_id, seq, part, tsv)
-    SELECT e.session_id, e.seq, n, to_tsvector('russian'::regconfig, ledger.part_text(d.doc, n))
-      FROM ledger.events e
-      CROSS JOIN LATERAL (SELECT ledger.search_doc_full(e.raw) AS doc) d
-      CROSS JOIN LATERAL generate_series(1, (length(d.doc) - 1) / 100000) AS n
-     WHERE e.session_id = sid AND e.seq = ANY (seqs)
-       AND e.kind IN ('user', 'assistant', 'thinking', 'tool_call', 'tool_output', 'note')
-    RETURNING 1)
-  SELECT count(*)::int FROM ins
+-- Restore the exact substring context at a part boundary, without reading raw.
+CREATE FUNCTION ledger.step_doc(sid uuid, sq int) RETURNS text
+LANGUAGE sql STABLE PARALLEL SAFE AS $$
+  SELECT string_agg(CASE WHEN part = 0 THEN doc ELSE substr(doc, 201) END, '' ORDER BY part)
+    FROM ledger.event_docs
+   WHERE session_id = sid AND seq = sq
 $$;
 
 CREATE TABLE ledger.prune_log (
@@ -318,8 +303,7 @@ SELECT b.sha256, b.size_bytes, b.content_encoding, c.n, c.data
 -- Session search for the CLI and external tools. query matches metadata
 -- like ccbox (case-insensitive substring of title, id, start time, paths);
 -- content is a web-style full-text query (words, "phrase", -word, or) over
--- step contents; contains is a case-insensitive substring of step contents
--- (no index: slow on large archives, best combined with other filters).
+-- step contents; contains is a case-insensitive substring of step contents.
 -- NULL or empty arguments are ignored. Rows come in result order (ord);
 -- join ledger_api.sessions on session_id for the rest of the fields.
 CREATE FUNCTION ledger_api.find_sessions(
@@ -348,49 +332,43 @@ BEGIN
          AND ($6 = '' OR lower(coalesce(s.project_path, s.cwd, '')) LIKE '%' || ledger_api.like_escape(lower($6)) || '%')
          AND (NOT $7 OR s.tool_calls_error > 0))$q$;
   IF by_content THEN
-    IF coalesce(content, '') <> '' THEN
-      -- Steps whose first part (expression index) or a later part
-      -- (event_parts) matches.
-      sql := sql || $q$,
-    matched AS (
-      SELECT e.session_id, e.seq
-        FROM ledger.events e
-       WHERE e.session_id IN (SELECT id FROM cand)
-         AND e.kind IN ('user', 'assistant', 'thinking', 'tool_call', 'tool_output', 'note')
-         AND ledger.search_tsv(e.raw) @@ websearch_to_tsquery('russian', $2)
-      UNION
-      SELECT p.session_id, p.seq
-        FROM ledger.event_parts p
-       WHERE p.session_id IN (SELECT id FROM cand)
-         AND p.tsv @@ websearch_to_tsquery('russian', $2))$q$;
-    END IF;
     sql := sql || $q$,
-    hit AS (
-      SELECT e.session_id, count(*) AS hits, max(e.seq) AS hit_seq
-        FROM ledger.events e$q$;
+    matched AS ($q$;
     IF coalesce(content, '') <> '' THEN
       sql := sql || $q$
-        JOIN matched m ON m.session_id = e.session_id AND m.seq = e.seq$q$;
+      SELECT session_id, seq FROM ledger.event_docs
+       WHERE tsv @@ websearch_to_tsquery('russian', $2)$q$;
+      IF coalesce(contains, '') <> '' THEN
+        -- The two predicates can match different parts of the same step.
+        sql := sql || ' INTERSECT ';
+      END IF;
     END IF;
-    sql := sql || $q$
-       WHERE e.session_id IN (SELECT id FROM cand)
-         AND e.kind IN ('user', 'assistant', 'thinking', 'tool_call', 'tool_output', 'note')$q$;
     IF coalesce(contains, '') <> '' THEN
       sql := sql || $q$
-         AND ledger.search_doc_full(e.raw) ILIKE '%' || ledger_api.like_escape($3) || '%'$q$;
+      (SELECT session_id, seq FROM ledger.event_docs
+        WHERE doc ILIKE '%' || ledger_api.like_escape($3) || '%'
+       UNION ALL
+       -- Needles longer than the overlap can span several parts. Check
+       -- those steps once, identified by the presence of part 1.
+       SELECT session_id, seq FROM ledger.event_docs
+        WHERE length($3) > 200 AND part = 1
+          AND ledger.step_doc(session_id, seq) ILIKE '%' || ledger_api.like_escape($3) || '%')$q$;
     END IF;
-    sql := sql || $q$
-       GROUP BY e.session_id),
+    sql := sql || $q$),
+    hit AS (
+      SELECT session_id, count(DISTINCT seq) AS hits, max(seq) AS hit_seq
+        FROM matched
+       WHERE session_id IN (SELECT id FROM cand)
+       GROUP BY session_id),
     page AS (
       SELECT row_number() OVER (ORDER BY c.last_event_at DESC NULLS LAST, c.agent, c.native_id)::int AS ord,
              c.id, hit.hits, hit.hit_seq
         FROM cand c JOIN hit ON hit.session_id = c.id
        ORDER BY 1 LIMIT $8 OFFSET $9)
     SELECT p.ord, p.id, p.hits, p.hit_seq,
-           CASE WHEN $2 <> '' THEN ledger_api.content_snippet(e.raw, e.session_id, e.seq, $2)
-                ELSE ledger_api.excerpt(ledger.search_doc_full(e.raw), $3) END
+           CASE WHEN $2 <> '' THEN ledger_api.content_snippet(p.id, p.hit_seq, $2)
+                ELSE ledger_api.excerpt(ledger.step_doc(p.id, p.hit_seq), $3) END
       FROM page p
-      JOIN ledger.events e ON e.session_id = p.id AND e.seq = p.hit_seq
      ORDER BY p.ord$q$;
   ELSE
     sql := sql || $q$
@@ -405,23 +383,15 @@ BEGIN
 END
 $fn$;
 
--- A highlighted fragment of the part of a step where a full-text query
--- matches.
-CREATE FUNCTION ledger_api.content_snippet(raw jsonb, sid uuid, sq int, query text) RETURNS text
-LANGUAGE plpgsql STABLE AS $fn$
-DECLARE
-  q   tsquery := websearch_to_tsquery('russian', query);
-  doc text := ledger.search_doc_full(raw);
-  n   int := 0;
-BEGIN
-  IF NOT to_tsvector('russian'::regconfig, ledger.part_text(doc, 0)) @@ q THEN
-    SELECT min(part) INTO n FROM ledger.event_parts
-     WHERE session_id = sid AND seq = sq AND tsv @@ q;
-  END IF;
-  RETURN ts_headline('russian', ledger.part_text(doc, coalesce(n, 0)), q,
-                     'MaxWords=24, MinWords=10, MaxFragments=1, StartSel=«, StopSel=»');
-END
-$fn$;
+-- Highlight the first matching part of the selected step.
+CREATE FUNCTION ledger_api.content_snippet(sid uuid, sq int, query text) RETURNS text
+LANGUAGE sql STABLE AS $$
+  SELECT ts_headline('russian', doc, websearch_to_tsquery('russian', query),
+                     'MaxWords=24, MinWords=10, MaxFragments=1, StartSel=«, StopSel=»')
+    FROM ledger.event_docs
+   WHERE session_id = sid AND seq = sq AND tsv @@ websearch_to_tsquery('russian', query)
+   ORDER BY part LIMIT 1
+$$;
 
 CREATE FUNCTION ledger_api.like_escape(s text) RETURNS text
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$

@@ -292,6 +292,7 @@ func TestCutoff(t *testing.T) {
 type hit struct {
 	NativeID string  `json:"native_id"`
 	Hits     *int64  `json:"hits"`
+	HitIndex *int    `json:"hit_index"`
 	Snippet  *string `json:"snippet"`
 }
 
@@ -424,11 +425,11 @@ func TestSearchLongSteps(t *testing.T) {
 	if code, out, errs := e.run("sync"); code != ExitOK {
 		t.Fatalf("sync: %d\n%s\n%s", code, out, errs)
 	}
-	if n := e.count(`SELECT count(*) FROM ledger.event_parts`); n != 3 {
+	if n := e.count(`SELECT count(*) FROM ledger.event_docs WHERE part > 0`); n != 3 {
 		t.Fatalf("event parts = %d, want 1 + 2", n)
 	}
 	// Neither query matches the indexed first part of its step.
-	if n := e.count(`SELECT count(*) FROM ledger.events WHERE ledger.search_tsv(raw) @@ websearch_to_tsquery('russian', '"граничная фраза" or глубинноеслово')`); n != 0 {
+	if n := e.count(`SELECT count(*) FROM ledger.event_docs WHERE part = 0 AND tsv @@ websearch_to_tsquery('russian', '"граничная фраза" or глубинноеслово')`); n != 0 {
 		t.Fatalf("first parts match = %d", n)
 	}
 	for _, q := range []string{`"граничная фраза"`, "глубинноеслово"} {
@@ -445,8 +446,100 @@ func TestSearchLongSteps(t *testing.T) {
 	if code, _, errs := e.run("sync"); code != ExitOK {
 		t.Fatalf("resync: %s", errs)
 	}
-	if n := e.count(`SELECT count(*) FROM ledger.event_parts`); n != 0 {
+	if n := e.count(`SELECT count(*) FROM ledger.event_docs WHERE part > 0`); n != 0 {
 		t.Fatalf("event parts after resync = %d", n)
+	}
+	if n := e.count(`SELECT count(*) FROM ledger.event_docs WHERE part = 0 AND doc = 'short'`); n != 1 {
+		t.Fatalf("replacement documents = %d", n)
+	}
+	if hits := e.search("--substring", "глубинноеслово"); len(hits) != 0 {
+		t.Fatalf("stale search result: %+v", hits)
+	}
+}
+
+// FT-004 SC-01/02 and NEG-02: matching parts still count as one step.
+func TestSearchDocumentParts(t *testing.T) {
+	e := setup(t)
+	const id = "66666666-2222-3333-4444-555555555555"
+	// The literal marker sits in both parts. The long needle starts before
+	// the overlap and ends after the first part.
+	needle := strings.Repeat("я ", 120) + `literal%_\mark` + strings.Repeat("б ", 100)
+	doc := "начало " + strings.Repeat("ю ", 49846) + needle +
+		" середина " + strings.Repeat("в ", 50000) + " концовка"
+	e.writeSession(id, output(1, "отдельный концовка"), output(2, doc))
+	e.mustJSON(&map[string][]int{}, "migrate")
+	e.mustJSON(&syncOut{}, "sync")
+
+	if n := e.count(`SELECT count(*) FROM ledger.event_docs WHERE seq = 2
+		AND length(doc) = CASE part WHEN 0 THEN 100000 WHEN 1 THEN 100200 ELSE $1 END`, len([]rune(doc))-199800); n != 3 {
+		t.Fatalf("parts with expected character lengths = %d", n)
+	}
+	// A match across the boundary must work without the long-needle fallback.
+	crossing := string([]rune(doc)[99850:100050])
+	for _, q := range []string{"начало", `literal%_\mark`, crossing, needle, "середина", "концовка"} {
+		hits := e.search("--substring", strings.ToUpper(q))
+		want := int64(1)
+		if q == "концовка" {
+			want = 2
+		}
+		if len(hits) != 1 || hits[0].Hits == nil || *hits[0].Hits != want ||
+			hits[0].HitIndex == nil || *hits[0].HitIndex != 2 ||
+			hits[0].Snippet == nil || !strings.Contains(*hits[0].Snippet, q) {
+			t.Fatalf("substring %.20q: %+v", q, hits)
+		}
+	}
+	if hits := e.search("--text", "literal"); len(hits) != 1 || *hits[0].Hits != 1 {
+		t.Fatalf("full-text match in overlap: %+v", hits)
+	}
+	hits := e.search("--text", "начало", "--substring", "концовка")
+	if len(hits) != 1 || *hits[0].Hits != 1 || !strings.Contains(*hits[0].Snippet, "«начало»") {
+		t.Fatalf("mixed search across parts: %+v", hits)
+	}
+	if hits := e.search("--text", "отдельный", "--substring", "середина"); len(hits) != 0 {
+		t.Fatalf("mixed search across different steps: %+v", hits)
+	}
+}
+
+// FT-004 NEG-03: a failed document write must roll back the event replacement.
+func TestSearchResyncRollback(t *testing.T) {
+	e := setup(t)
+	const id = "66666666-2222-3333-4444-555555555555"
+	e.writeSession(id, output(1, "original"))
+	e.mustJSON(&map[string][]int{}, "migrate")
+	e.mustJSON(&syncOut{}, "sync")
+	if _, err := e.s.Pool.Exec(context.Background(),
+		`ALTER TABLE ledger.event_docs ADD CONSTRAINT reject_new CHECK (doc <> 'replacement')`); err != nil {
+		t.Fatal(err)
+	}
+	e.writeSession(id, output(1, "replacement"))
+	if code, _, errs := e.run("sync"); code != ExitPartial || !strings.Contains(errs, "reject_new") {
+		t.Fatalf("failed resync: %d %s", code, errs)
+	}
+	if n := e.count(`SELECT count(*) FROM ledger.events JOIN ledger.event_docs USING (session_id, seq)
+		WHERE preview = 'original' AND doc = 'original'`); n != 1 {
+		t.Fatalf("original events with their documents = %d", n)
+	}
+}
+
+// FT-004 NEG-01: both levels of cascade are scoped to the deleted session.
+func TestDeleteSessionDocuments(t *testing.T) {
+	e := setup(t)
+	const id = "66666666-2222-3333-4444-555555555555"
+	e.writeSession(id, output(1, strings.Repeat("a ", 60000)+"obsolete"))
+	e.writeSession("77777777-2222-3333-4444-555555555555", output(1, "retained"))
+	e.mustJSON(&map[string][]int{}, "migrate")
+	e.mustJSON(&syncOut{}, "sync")
+	if n := e.count(`SELECT count(*) FROM ledger.event_docs`); n != 3 {
+		t.Fatalf("documents before deletion = %d", n)
+	}
+	if _, err := e.s.Pool.Exec(context.Background(), `DELETE FROM ledger.sessions WHERE native_id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.count(`SELECT count(*) FROM ledger.event_docs`); n != 1 {
+		t.Fatalf("documents after deletion = %d", n)
+	}
+	if got := ids(e.search("--text", "obsolete or retained")); got != "77777777" {
+		t.Fatalf("remaining sessions = %q", got)
 	}
 }
 

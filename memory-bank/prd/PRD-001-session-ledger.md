@@ -112,8 +112,8 @@ must_not_define:
 - Первая версия поддерживает Codex, Claude, pi и Kimi; Hermes, dsh и
   другие подключаются позже отдельными адаптерами.
 - Полнотекстовый поиск по содержимому входит в первую версию (решение
-  2026-12-22) и строится прямо по `events.raw`;
-  [FT-002](../features/FT-002-content-search/README.md).
+  2026-12-22) по [FT-002](../features/FT-002-content-search/README.md).
+  Хранение поискового текста определяет [ADR-003](../adr/ADR-003-content-search-storage.md).
 - Векторизация вынесена в эпик
   [EP-001](../epics/EP-001-vector-search/README.md); модель и размерность для
   него уже выбраны в [ADR-002](../adr/ADR-002-embedding-model.md).
@@ -128,3 +128,4 @@ must_not_define:
   метаданным и содержимому.
 - [FT-003](../features/FT-003-media-long-steps/README.md) — вынос картинок и
   поиск по длинным шагам целиком.
+- [FT-004](../features/FT-004-content-search-storage/README.md) — индексация текста шагов для поиска по словам и подстроке.

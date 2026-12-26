@@ -10,7 +10,7 @@ import (
 type SearchParams struct {
 	Query      string // metadata substring, like ccbox
 	Content    string // full-text query over step contents
-	Contains   string // substring of step contents (no index)
+	Contains   string // literal substring of step contents
 	Agent      string
 	Host       string
 	Project    string

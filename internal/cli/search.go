@@ -30,7 +30,7 @@ func (a *app) search(ctx context.Context, args []string) (int, error) {
 	fs := a.flags("search")
 	var p store.SearchParams
 	fs.StringVar(&p.Content, "text", "", `full-text query over step contents: words, "a phrase", -word, or`)
-	fs.StringVar(&p.Contains, "substring", "", "case-insensitive substring of step contents (slow without other filters)")
+	fs.StringVar(&p.Contains, "substring", "", "case-insensitive substring of step contents")
 	fs.StringVar(&p.Agent, "agent", "", "only this agent")
 	fs.StringVar(&p.Project, "project", "", "substring of the project path")
 	fs.BoolVar(&p.ErrorsOnly, "errors-only", false, "only sessions with failed tool calls")
