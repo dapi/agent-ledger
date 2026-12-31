@@ -1,0 +1,5 @@
+{"type":"metadata","created_at":1767261600000}
+{"type":"turn.prompt","turnId":"one","input":[{"type":"text","text":"Check migrations"}],"time":1767261600000}
+{"type":"context.append_loop_event","event":{"type":"tool.call","toolCallId":"t1","name":"Shell","args":{"command":"demo-test"}}}
+{"type":"context.append_loop_event","event":{"type":"tool.result","toolCallId":"t1","result":{"isError":true,"output":"demo-failure"}}}
+{"type":"usage.record","usage":{"inputOther":10,"output":3}}

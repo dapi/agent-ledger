@@ -4,7 +4,7 @@ package codex
 import (
 	"context"
 	"encoding/json"
-	"io/fs"
+
 	"iter"
 	"os"
 	"path/filepath"
@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/dapi/agent-ledger/internal/adapter"
+	"github.com/dapi/agent-ledger/internal/adapters/jsonl"
 )
 
 const summaryRunes = 160
@@ -40,41 +41,7 @@ func IsSessionFile(name string) bool {
 }
 
 func (Adapter) Discover(ctx context.Context, roots []string) iter.Seq2[adapter.SessionSource, error] {
-	return func(yield func(adapter.SessionSource, error) bool) {
-		for _, root := range roots {
-			if _, err := os.Stat(root); err != nil {
-				continue // a missing root is not an error
-			}
-			stop := false
-			err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-				if err != nil {
-					if !yield(adapter.SessionSource{}, err) {
-						stop = true
-						return filepath.SkipAll
-					}
-					return nil
-				}
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				if d.IsDir() || !d.Type().IsRegular() || !IsSessionFile(d.Name()) {
-					return nil
-				}
-				src := adapter.SessionSource{Key: path, Files: []adapter.SourceFile{{Path: path, Role: adapter.RoleMain}}}
-				if !yield(src, nil) {
-					stop = true
-					return filepath.SkipAll
-				}
-				return nil
-			})
-			if stop {
-				return
-			}
-			if err != nil && !yield(adapter.SessionSource{}, err) {
-				return
-			}
-		}
-	}
+	return jsonl.Discover(ctx, roots, IsSessionFile)
 }
 
 type record struct {

@@ -16,7 +16,10 @@ import (
 	"time"
 
 	"github.com/dapi/agent-ledger/internal/adapter"
+	_ "github.com/dapi/agent-ledger/internal/adapters/claude"
 	_ "github.com/dapi/agent-ledger/internal/adapters/codex"
+	_ "github.com/dapi/agent-ledger/internal/adapters/kimi"
+	_ "github.com/dapi/agent-ledger/internal/adapters/pi"
 	"github.com/dapi/agent-ledger/internal/collector"
 	"github.com/dapi/agent-ledger/internal/config"
 	"github.com/dapi/agent-ledger/internal/store"
@@ -51,12 +54,13 @@ func (g *globals) register(fs *flag.FlagSet) {
 }
 
 type app struct {
-	g       globals
-	hostSet bool // --host given on the command line
-	cfg     config.Config
-	home    string
-	stdout  io.Writer
-	stderr  io.Writer
+	g        globals
+	periodic bool
+	hostSet  bool // --host given on the command line
+	cfg      config.Config
+	home     string
+	stdout   io.Writer
+	stderr   io.Writer
 }
 
 type usageError struct{ error }
@@ -70,6 +74,9 @@ Commands:
   agents    list adapters and where they look for sessions
   scan      list local sessions and their state (new, changed, stored)
   sync      store new and changed sessions; re-running changes nothing
+  verify    check local files against the latest archived bytes
+  prune     plan removal of verified old sessions (--yes to apply)
+  run       periodically sync, optionally prune with --prune
   search    find sessions by metadata (like ccbox) or by content
   status    coverage per host and agent
 
@@ -102,6 +109,9 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		"agents":  a.agents,
 		"scan":    a.scan,
 		"sync":    a.sync,
+		"verify":  a.verify,
+		"prune":   a.prune,
+		"run":     a.run,
 		"search":  a.search,
 		"status":  a.status,
 	}
@@ -109,6 +119,14 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if !ok {
 		fmt.Fprintf(stderr, "unknown command %q\n\n%s", cmd, usage)
 		return ExitUsage
+	}
+	if cmd == "prune" || cmd == "run" || (cmd == "sync" && (runtime.GOOS == "darwin" || runtime.GOOS == "linux")) {
+		release, err := lockCollector()
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return ExitError
+		}
+		defer release()
 	}
 	code, err := run(ctx, rest)
 	if err != nil {
@@ -134,6 +152,11 @@ func (a *app) flags(name string) *flag.FlagSet {
 
 // setup applies flag → env → config → default precedence.
 func (a *app) setup() error {
+	// A periodic run keeps the same roots, target and retention policy for
+	// every sync/prune pair. Restart it to pick up a new configuration.
+	if a.home != "" {
+		return nil
+	}
 	explicit := a.g.config != ""
 	path := a.g.config
 	if path == "" {
@@ -175,7 +198,9 @@ func (a *app) logf(format string, args ...any) {
 
 func (a *app) emit(v any) error {
 	enc := json.NewEncoder(a.stdout)
-	enc.SetIndent("", "  ")
+	if !a.periodic {
+		enc.SetIndent("", "  ")
+	}
 	return enc.Encode(v)
 }
 
@@ -193,6 +218,9 @@ func (a *app) sources(only string) ([]collector.Source, error) {
 			}
 			want[n] = true
 		}
+	}
+	if only != "" && len(want) == 0 {
+		return nil, usageError{fmt.Errorf("empty agent selection")}
 	}
 	env := adapter.Env{Home: a.home, GOOS: runtime.GOOS}
 	var out []collector.Source
@@ -434,7 +462,9 @@ func (a *app) sync(ctx context.Context, args []string) (int, error) {
 		results = append(results, r)
 		a.logf("[%d/%d] %s %s %s (%d events)", i+1, len(todo), r.Action, r.Agent, r.Key, r.Events)
 	}
-	if err := s.FinishRun(context.Background(), runID, stats, errs); err != nil {
+	finish, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := s.FinishRun(finish, runID, stats, errs); err != nil {
 		return ExitError, err
 	}
 	code := ExitOK

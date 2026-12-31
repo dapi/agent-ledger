@@ -1,0 +1,3 @@
+{"type":"user","sessionId":"claude-demo","cwd":"/demo","version":"1","timestamp":"2026-01-01T10:00:00Z","message":{"role":"user","content":"Check migrations"}}
+{"type":"assistant","sessionId":"claude-demo","message":{"role":"assistant","model":"sample","usage":{"input_tokens":10,"output_tokens":3},"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"demo-test"}}]}}
+{"type":"user","sessionId":"claude-demo","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"demo-failure"}]}}

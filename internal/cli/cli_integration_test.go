@@ -50,6 +50,11 @@ func setup(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_STATE_HOME", dir)
+	for _, key := range []string{"CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "KIMI_SHARE_DIR", "KIMI_CODE_HOME", "CODEX_HOME", "AGENT_LEDGER_HOST"} {
+		t.Setenv(key, "")
+	}
 	root := filepath.Join(dir, "sessions")
 	os.MkdirAll(filepath.Join(root, "2026", "01", "02"), 0o700)
 	cfg := filepath.Join(dir, "config.toml")

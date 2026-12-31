@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Agent Ledger — поиск по сессиям Codex</title>
-<meta name="description" content="Соберите историю Codex с нескольких машин в своей PostgreSQL. Находите команды, ошибки и сообщения прямо из терминала.">
+<title>Agent Ledger — поиск по сессиям Codex, Claude Code, pi и Kimi</title>
+<meta name="description" content="Соберите историю работы с агентами в своей базе PostgreSQL. Находите команды, ошибки и сообщения прямо из терминала.">
 <meta property="og:image" content="https://agent-ledger.pismenny.ru/cover.png">
 <link rel="icon" href="mark.svg">
 <link rel="stylesheet" href="style.css">
@@ -16,7 +16,7 @@
 <section class="hero">
 <div><small>Go CLI · Apache 2.0</small>
 <h1>Где я запускал этот тест<span>?</span></h1>
-<p>Соберите сессии Codex с разных машин в своей базе PostgreSQL. Введите часть команды или текст ошибки и найдите нужный шаг в истории.</p>
+<p>Соберите сессии Codex, Claude Code, pi и Kimi в своей базе PostgreSQL. Найдите нужный шаг по команде или тексту ошибки.</p>
 <a class="button" href="#start">Попробовать на примере ↓</a></div>
 <figure>
 <div class="terminal">
@@ -34,7 +34,7 @@
 <h2>Одна история на несколько машин</h2>
 <p>Запустите <code>sync</code> на каждой машине с отдельным именем и общей базой. В архиве останутся исходные файлы, путь к проекту, сообщения и вызовы инструментов.</p>
 <div class="charts">
-<figure><img src="archive.svg" alt="Два компьютера передают сессии Codex в PostgreSQL. CLI читает индекс и показывает найденный шаг."></figure>
+<figure><img src="archive.svg" alt="Два компьютера передают сессии агентов в PostgreSQL. CLI читает индекс и показывает найденный шаг."></figure>
 <figure><img src="sync.svg" alt="При повторной синхронизации новые и изменённые файлы попадают в архив, неизменённые пропускаются."></figure>
 </div>
 </section>
@@ -53,18 +53,21 @@ cd agent-ledger
   cp internal/adapters/codex/testdata/*.jsonl "$CODEX_HOME/sessions/"
   go build -o "$CODEX_HOME/ledger" ./cmd/agent-ledger
   "$CODEX_HOME/ledger" migrate
-  "$CODEX_HOME/ledger" sync --host demo
+  "$CODEX_HOME/ledger" sync --agent codex --host demo
   "$CODEX_HOME/ledger" search --substring 'go test'
 )</code></pre>
 <p>В результате вы увидите шаг № 5 с командой <code>go test ./...</code>. Повторный запуск <code>sync</code> в том же каталоге пропустит неизменённый файл.</p>
 <p><strong>Перед импортом своих сессий</strong> ограничьте доступ к базе и резервным копиям. В исходниках могут быть ключи и пароли. Agent Ledger сохраняет их без маскирования.</p>
 </section>
 <section>
-<small>03 / Статус разработки</small>
-<h2>Что уже работает</h2>
-<p>Для Codex доступны сбор, поиск по метаданным, словам и подстроке, фильтр ошибок и статистика по машинам. Локальные файлы остаются на месте.</p>
-<p>В планах — проверка копии перед очисткой диска, запуск по расписанию и адаптеры Claude Code, pi и Kimi.</p>
-<a href="https://github.com/dapi/agent-ledger/blob/main/memory-bank/prd/PRD-001-session-ledger.md">Требования к первой версии ↗</a>
+<small>03 / Регулярный сбор</small>
+<h2>Когда можно удалить файл?</h2>
+<p>Команда <code>run</code> сразу запускает сбор и повторяет его каждый час. По умолчанию все файлы остаются на диске. Для проверки и просмотра плана остановите цикл и выполните команды ниже.</p>
+<pre><code>agent-ledger verify
+agent-ledger prune --dry-run</code></pre>
+<p>По умолчанию в план попадают файлы старше месяца, которые не менялись хотя бы 24 часа. Agent Ledger читает последнюю копию из PostgreSQL целиком и сверяет размер и SHA-256 с локальным файлом.</p>
+<p><strong>Удаление включается отдельно.</strong> Для разовой очистки есть <code>prune --yes</code>, для регулярной — <code>run --prune</code>. При ошибке сбора цикл пропустит очистку. Встроенной команды восстановления пока нет.</p>
+<a href="https://github.com/dapi/agent-ledger/blob/main/memory-bank/engineering/cli.md">Команды и настройки ↗</a>
 </section>
 </main>
 <footer>Agent Ledger<a href="https://github.com/dapi/agent-ledger/blob/main/LICENSE">Apache 2.0 ↗</a></footer>

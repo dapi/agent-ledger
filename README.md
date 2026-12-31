@@ -4,7 +4,7 @@
 
 [Сайт проекта](https://agent-ledger.pismenny.ru/) · [Быстрый старт](#start) · [Схема PostgreSQL](memory-bank/engineering/database-schema.md) · [Apache 2.0](LICENSE)
 
-**Поиск по сессиям Codex с нескольких машин в своей базе PostgreSQL.**
+**Поиск по сессиям Codex, Claude Code, pi и Kimi с нескольких машин в своей базе PostgreSQL.**
 Помните команду или текст ошибки, но забыли, в каком проекте это было?
 Agent Ledger найдёт сессию, покажет номер шага и фрагмент с совпадением.
 
@@ -26,13 +26,14 @@ Agent Ledger найдёт сессию, покажет номер шага и ф
 
 **Сессии могут содержать пароли и ключи.** Ограничьте доступ к базе и резервным копиям.
 Сначала можно [попробовать на тестовой сессии](https://agent-ledger.pismenny.ru/#start).
-Команды ниже импортируют вашу историю Codex.
+Команды ниже импортируют только Codex. Уберите `--agent codex` для сбора всех включённых агентов.
 
 ```bash
 go install github.com/dapi/agent-ledger/cmd/agent-ledger@latest
 agent-ledger migrate
-agent-ledger scan
-agent-ledger sync
+agent-ledger agents
+agent-ledger scan --agent codex
+agent-ledger sync --agent codex
 agent-ledger status
 ```
 
@@ -48,11 +49,18 @@ agent-ledger search --project api --errors-only   # сбои инструмен�
 Для скриптов добавьте `--json`. Для внешних инструментов есть SQL-представления
 [`ledger_api`](internal/store/migrations/001_init.sql).
 
-## Состояние проекта
+## Проверка и очистка
 
-Ранняя версия CLI. Работают импорт Codex, поиск и статистика по машинам.
-В [плане первой версии](memory-bank/prd/PRD-001-session-ledger.md) остаются проверка копий
-(`verify`), безопасная очистка (`prune`), периодический сбор (`run`) и адаптеры Claude Code, pi и Kimi.
-[Смысловой поиск](memory-bank/epics/EP-001-vector-search/README.md) запланирован отдельно.
+```bash
+agent-ledger verify --agent codex    # сверить файлы с последними снимками
+agent-ledger prune --agent codex     # показать план без удаления
+agent-ledger run --interval 1h       # собирать все включённые агенты без очистки
+```
 
-[Сборка и тесты](memory-bank/ops/development.md) · [Документация](memory-bank/README.md)
+**Удаление включается явно** через `prune --yes` или `run --prune`.
+По умолчанию файл должен быть старше календарного месяца и не меняться минимум 24 часа.
+Перед удалением CLI вычитывает копию из базы, проверяет размер и SHA-256 и записывает операцию в журнал.
+При ошибке синхронизации цикл пропускает очистку.
+
+Ранняя версия CLI для macOS и Linux. Команды восстановления сессии в агенте пока нет.
+[Форматы и настройки](memory-bank/engineering/cli.md) · [Сборка и тесты](memory-bank/ops/development.md) · [План](memory-bank/prd/PRD-001-session-ledger.md)

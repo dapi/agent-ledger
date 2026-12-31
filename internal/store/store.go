@@ -141,19 +141,20 @@ func (s *Store) FinishRun(ctx context.Context, id int64, stats any, errs []strin
 
 // Snapshot is the stored state of a file.
 type Snapshot struct {
-	ID     int64
-	SHA256 []byte
-	Size   int64
-	MTime  time.Time
+	ID      int64
+	SHA256  []byte
+	Size    int64
+	MTime   time.Time
+	Present bool
 }
 
 // LatestSnapshot returns the newest snapshot of a file, or nil.
 func (s *Store) LatestSnapshot(ctx context.Context, hostID int64, agent, path string) (*Snapshot, error) {
 	var sn Snapshot
-	err := s.Pool.QueryRow(ctx, `SELECT fs.id, fs.blob_sha256, fs.size_bytes, fs.mtime
+	err := s.Pool.QueryRow(ctx, `SELECT fs.id, fs.blob_sha256, fs.size_bytes, fs.mtime, sf.local_state='present'
 		  FROM ledger.source_files sf JOIN ledger.file_snapshots fs ON fs.source_file_id = sf.id
 		 WHERE sf.host_id = $1 AND sf.agent = $2 AND sf.path = $3
-		 ORDER BY fs.collected_at DESC, fs.id DESC LIMIT 1`, hostID, agent, path).Scan(&sn.ID, &sn.SHA256, &sn.Size, &sn.MTime)
+		 ORDER BY fs.collected_at DESC, fs.id DESC LIMIT 1`, hostID, agent, path).Scan(&sn.ID, &sn.SHA256, &sn.Size, &sn.MTime, &sn.Present)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -166,10 +167,10 @@ func (s *Store) LatestSnapshot(ctx context.Context, hostID int64, agent, path st
 // FindSnapshot returns the snapshot of a file with the given content, or nil.
 func (s *Store) FindSnapshot(ctx context.Context, hostID int64, agent, path string, sha []byte) (*Snapshot, error) {
 	var sn Snapshot
-	err := s.Pool.QueryRow(ctx, `SELECT fs.id, fs.blob_sha256, fs.size_bytes, fs.mtime
+	err := s.Pool.QueryRow(ctx, `SELECT fs.id, fs.blob_sha256, fs.size_bytes, fs.mtime, sf.local_state='present'
 		  FROM ledger.source_files sf JOIN ledger.file_snapshots fs ON fs.source_file_id = sf.id
 		 WHERE sf.host_id = $1 AND sf.agent = $2 AND sf.path = $3 AND fs.blob_sha256 = $4`, hostID, agent, path, sha).
-		Scan(&sn.ID, &sn.SHA256, &sn.Size, &sn.MTime)
+		Scan(&sn.ID, &sn.SHA256, &sn.Size, &sn.MTime, &sn.Present)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -184,7 +185,7 @@ func (s *Store) FindSnapshot(ctx context.Context, hostID int64, agent, path stri
 func (s *Store) RefreshSnapshot(ctx context.Context, snapshotID int64, st FileStat) error {
 	_, err := s.Pool.Exec(ctx, `WITH u AS (
 			UPDATE ledger.file_snapshots SET mtime = $2, ctime = $3, collected_at = now() WHERE id = $1 RETURNING source_file_id)
-		UPDATE ledger.source_files SET last_seen_at = now(), local_state = 'present' WHERE id = (SELECT source_file_id FROM u)`,
+		UPDATE ledger.source_files SET last_seen_at = now(), local_state = 'present', pruned_at = NULL WHERE id = (SELECT source_file_id FROM u)`,
 		snapshotID, st.MTime, st.CTime)
 	return err
 }
@@ -296,7 +297,7 @@ func (s *Store) Ingest(ctx context.Context, in IngestInput) (IngestResult, error
 	for _, f := range in.Files {
 		var id int64
 		if err := tx.QueryRow(ctx, `INSERT INTO ledger.source_files (host_id, agent, path) VALUES ($1, $2, $3)
-			ON CONFLICT (host_id, agent, path) DO UPDATE SET last_seen_at = now(), local_state = 'present'
+			ON CONFLICT (host_id, agent, path) DO UPDATE SET last_seen_at = now(), local_state = 'present', pruned_at = NULL
 			RETURNING id`, in.HostID, in.Agent, f.Path).Scan(&id); err != nil {
 			return res, err
 		}

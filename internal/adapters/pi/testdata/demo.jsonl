@@ -1,0 +1,4 @@
+{"type":"session","version":3,"id":"pi-demo","timestamp":"2026-01-01T10:00:00Z","cwd":"/demo"}
+{"type":"message","message":{"role":"user","content":[{"type":"text","text":"Check migrations"}]}}
+{"type":"message","message":{"role":"assistant","model":"sample","usage":{"input":10,"output":3},"content":[{"type":"toolCall","id":"t1","name":"bash","arguments":{"command":"demo-test"}}]}}
+{"type":"message","message":{"role":"toolResult","toolCallId":"t1","toolName":"bash","isError":true,"content":[{"type":"text","text":"demo-failure"}]}}

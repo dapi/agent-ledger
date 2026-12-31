@@ -1,0 +1,2 @@
+{"timestamp":1767261600.04,"message":{"type":"TurnBegin","payload":{"user_input":"Check migrations"}}}
+{"timestamp":1767261601.04,"message":{"type":"ContentPart","payload":{"type":"text","text":"trace-output"}}}

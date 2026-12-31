@@ -14,7 +14,10 @@ var ageRe = regexp.MustCompile(`^(\d+)(mo|y|w|d)$`)
 // calendar, so "1mo" from March 31 is the last day of February.
 func Cutoff(age string, now time.Time) (time.Time, error) {
 	if m := ageRe.FindStringSubmatch(age); m != nil {
-		n, _ := strconv.Atoi(m[1])
+		n, err := strconv.Atoi(m[1])
+		if err != nil || n > 1000000 {
+			return time.Time{}, fmt.Errorf("age out of range: %q", age)
+		}
 		switch m[2] {
 		case "d":
 			return now.AddDate(0, 0, -n), nil

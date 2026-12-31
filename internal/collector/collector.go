@@ -97,7 +97,7 @@ func (c *Collector) Scan(ctx context.Context, sources []Source, onErr func(error
 				switch {
 				case sn == nil:
 					fe.State = StateNew
-				case sn.Size == fe.Size && sameTime(sn.MTime, fe.MTime):
+				case sn.Present && sn.Size == fe.Size && sameTime(sn.MTime, fe.MTime):
 					fe.State = StateStored
 				default:
 					fe.State = StateChanged
