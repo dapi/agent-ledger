@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agent Ledger — поиск по сессиям Codex</title>
+<meta name="description" content="Соберите историю Codex с нескольких машин в своей PostgreSQL. Находите команды, ошибки и сообщения прямо из терминала.">
+<meta property="og:image" content="https://agent-ledger.pismenny.ru/cover.png">
+<link rel="icon" href="mark.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><a href="./"><img src="mark.svg" width="40" height="40" alt="">Agent Ledger</a>
+<a href="https://github.com/dapi/agent-ledger">GitHub ↗</a></header>
+<main>
+<section class="hero">
+<div><small>Go CLI · Apache 2.0</small>
+<h1>Где я запускал этот тест<span>?</span></h1>
+<p>Соберите сессии Codex с разных машин в своей базе PostgreSQL. Введите часть команды или текст ошибки и найдите нужный шаг в истории.</p>
+<a class="button" href="#start">Попробовать на примере ↓</a></div>
+<figure>
+<div class="terminal">
+<div class="bar">● ● ●　 agent-ledger</div>
+<code><b>$</b> agent-ledger search --substring <em>'go test'</em></code>
+<h3>Почини тест миграции</h3>
+<code>codex　/　demo　/　1 совпадение</code>
+<div class="hit"><b>#5</b>　exec_command<br><mark>go test</mark> ./...</div>
+</div>
+<figcaption>Пример из тестовой сессии. Вывод сокращён.</figcaption>
+</figure>
+</section>
+<section>
+<small>01 / Устройство архива</small>
+<h2>Одна история на несколько машин</h2>
+<p>Запустите <code>sync</code> на каждой машине с отдельным именем и общей базой. В архиве останутся исходные файлы, путь к проекту, сообщения и вызовы инструментов.</p>
+<div class="charts">
+<figure><img src="archive.svg" alt="Два компьютера передают сессии Codex в PostgreSQL. CLI читает индекс и показывает найденный шаг."></figure>
+<figure><img src="sync.svg" alt="При повторной синхронизации новые и изменённые файлы попадают в архив, неизменённые пропускаются."></figure>
+</div>
+</section>
+<section id="start">
+<small>02 / Быстрый старт</small>
+<h2>Найдите команду в тестовой сессии</h2>
+<p>Нужны Go 1.27.1+, PostgreSQL 16+ с доступным расширением <code>pg_trgm</code> и отдельная пустая база. Задайте <code>AGENT_LEDGER_DSN</code> через менеджер секретов. Команды для Bash работают с примером из репозитория.</p>
+<pre><code>git clone https://github.com/dapi/agent-ledger.git
+cd agent-ledger
+(
+  set -e
+  export CODEX_HOME="$(mktemp -d)"
+  export AGENT_LEDGER_CONFIG="$CODEX_HOME/config.toml"
+  touch "$AGENT_LEDGER_CONFIG"
+  mkdir "$CODEX_HOME/sessions"
+  cp internal/adapters/codex/testdata/*.jsonl "$CODEX_HOME/sessions/"
+  go build -o "$CODEX_HOME/ledger" ./cmd/agent-ledger
+  "$CODEX_HOME/ledger" migrate
+  "$CODEX_HOME/ledger" sync --host demo
+  "$CODEX_HOME/ledger" search --substring 'go test'
+)</code></pre>
+<p>В результате вы увидите шаг № 5 с командой <code>go test ./...</code>. Повторный запуск <code>sync</code> в том же каталоге пропустит неизменённый файл.</p>
+<p><strong>Перед импортом своих сессий</strong> ограничьте доступ к базе и резервным копиям. В исходниках могут быть ключи и пароли. Agent Ledger сохраняет их без маскирования.</p>
+</section>
+<section>
+<small>03 / Статус разработки</small>
+<h2>Что уже работает</h2>
+<p>Для Codex доступны сбор, поиск по метаданным, словам и подстроке, фильтр ошибок и статистика по машинам. Локальные файлы остаются на месте.</p>
+<p>В планах — проверка копии перед очисткой диска, запуск по расписанию и адаптеры Claude Code, pi и Kimi.</p>
+<a href="https://github.com/dapi/agent-ledger/blob/main/memory-bank/prd/PRD-001-session-ledger.md">Требования к первой версии ↗</a>
+</section>
+</main>
+<footer>Agent Ledger<a href="https://github.com/dapi/agent-ledger/blob/main/LICENSE">Apache 2.0 ↗</a></footer>
+</body></html>

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 370" font-family="Arial,sans-serif" fill="#162b33" text-anchor="middle">
+<title>Как работает sync</title>
+<rect width="500" height="370" rx="20" fill="#edf1ec"/>
+<text x="250" y="48" font-size="25" font-weight="700">Как работает sync</text>
+<rect x="90.0" y="74" width="320" height="66" rx="11" fill="#162b33"/>
+<text x="250" y="102" font-size="19" font-weight="bold" fill="#a6f3c7">Файлы Codex</text>
+<text x="250" y="125" font-size="17" fill="#a6f3c7">JSONL и JSONL.ZST</text>
+<path d="M250 140v17M132 175v-18h236v18m-6-6 6 6 6-6M126 169l6 6 6-6M132 244v34m-6-6 6 6 6-6M368 244v34m-6-6 6 6 6-6" fill="none" stroke="#087260" stroke-width="2.5"/>
+<rect x="22.0" y="178" width="220" height="66" rx="11" fill="#fff"/>
+<text x="132" y="218" font-size="19" font-weight="bold" fill="#162b33">Новый или изменён</text>
+<rect x="22.0" y="281" width="220" height="66" rx="11" fill="#bdeed8"/>
+<text x="132" y="321" font-size="19" font-weight="bold" fill="#162b33">Записать</text>
+<rect x="258.0" y="178" width="220" height="66" rx="11" fill="#fff"/>
+<text x="368" y="218" font-size="19" font-weight="bold" fill="#162b33">Без изменений</text>
+<rect x="258.0" y="281" width="220" height="66" rx="11" fill="#ffdfbf"/>
+<text x="368" y="321" font-size="19" font-weight="bold" fill="#162b33">Пропустить</text>
+</svg>

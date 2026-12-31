@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 370" font-family="Arial,sans-serif" fill="#162b33" text-anchor="middle">
+<title>Как устроен архив</title>
+<rect width="500" height="370" rx="20" fill="#edf1ec"/>
+<text x="250" y="48" font-size="25" font-weight="700">Как устроен архив</text>
+<rect x="23.0" y="74" width="218" height="66" rx="11" fill="#fff"/>
+<text x="132" y="102" font-size="19" font-weight="bold" fill="#162b33">Ноутбук</text>
+<text x="132" y="125" font-size="17" fill="#162b33">Codex · sync</text>
+<rect x="259.0" y="74" width="218" height="66" rx="11" fill="#fff"/>
+<text x="368" y="102" font-size="19" font-weight="bold" fill="#162b33">Сервер</text>
+<text x="368" y="125" font-size="17" fill="#162b33">Codex · sync</text>
+<path d="M132 140v20h236v-20M250 160v15m-6-6 6 6 6-6M250 244v34m-6-6 6 6 6-6" fill="none" stroke="#087260" stroke-width="2.5"/>
+<rect x="90.0" y="178" width="320" height="66" rx="11" fill="#162b33"/>
+<text x="250" y="206" font-size="19" font-weight="bold" fill="#a6f3c7">PostgreSQL</text>
+<text x="250" y="229" font-size="17" fill="#a6f3c7">Исходники и индекс</text>
+<rect x="90.0" y="281" width="320" height="66" rx="11" fill="#bdeed8"/>
+<text x="250" y="309" font-size="19" font-weight="bold" fill="#162b33">search</text>
+<text x="250" y="332" font-size="17" fill="#162b33">Сессия и шаг</text>
+</svg>
