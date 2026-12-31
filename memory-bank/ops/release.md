@@ -2,7 +2,7 @@
 title: Release And Deployment
 doc_kind: ops
 doc_function: canonical
-purpose: Шаблон документа релизного процесса. Читать при адаптации versioning, changelog, deployment и release verification под проект.
+purpose: Сборка, проверка и публикация бинарников CLI для macOS и Linux.
 derived_from:
   - ../dna/governance.md
 status: active
@@ -11,77 +11,29 @@ audience: humans_and_agents
 
 # Release And Deployment
 
-## Release Flow
+## Сборка
 
-Опиши реальный порядок шагов для проекта.
+Версия имеет вид `vX.Y.Z`. Используйте чистый снимок проверенного коммита и
+Go из `go.mod`. Перед выпуском выполните `go vet ./...` и `go test -race -p 1 ./...`
+с отдельной [одноразовой базой](development.md). Не используйте рабочую базу.
 
-Пример:
-
-1. bump версии;
-2. обновление changelog;
-3. tag или release branch;
-4. build артефактов;
-5. deploy на staging;
-6. smoke/acceptance;
-7. production deploy.
-
-## Release Commands
-
-Зафиксируй canonical команды проекта и явные safety rules.
-
-```bash
-# Примеры:
-make release ENV=staging
-make deploy ENV=production
-gh release create vX.Y.Z
-docker build -t registry/app:vX.Y.Z .
+```sh
+version=v0.1.0
+out=$(mktemp -d)
+git archive HEAD | tar -x -C "$out"
+(cd "$out" && ./scripts/build-release.sh "$version" dist)
+(cd "$out/dist" && shasum -a 256 -c SHA256SUMS)
 ```
 
-Укажи явно:
+Скрипт создаёт четыре бинарника для Darwin и Linux на amd64 и arm64.
+Проверьте `--version`, `agents --json` и пример из README с синтетическими
+данными. Публикуйте тег проверенного коммита и содержимое `dist` в GitHub
+Releases. Перед публикацией проверьте состав вложений, после неё повторно
+скачайте файлы и сравните контрольные суммы с локальными.
 
-- какие переменные окружения обязательны;
-- какие окружения требуют явного approval;
-- где проходит граница между automated и manual release steps.
+## Откат
 
-## Release Test Plan
-
-При каждом релизе полезно создавать отдельный тестовый план.
-
-**Формат:** `release-v{VERSION}-test-plan.md`
-
-**Минимальная структура:**
-
-```markdown
-# Тестовый план релиза v{VERSION}
-
-**Дата:** YYYY-MM-DD
-**Предыдущая версия:** v{PREV_VERSION}
-**Текущая версия:** v{VERSION}
-**Стенд:** <environment>
-
-## Обзор изменений
-
-| Issue | Название | Тип | Приоритет |
-| --- | --- | --- | --- |
-| #XXXX | Описание задачи | Feature/Fix/Refactoring/Tech debt | Высокий/Средний/Низкий |
-
-## Проверка изменений
-
-- [ ] Описан хотя бы один test case для каждого крупного change set
-
-## Smoke-тесты
-
-- [ ] Главная страница открывается
-- [ ] Основной пользовательский поток работает
-- [ ] Админский или внутренний путь работает
-- [ ] Health endpoint отвечает успешно
-```
-
-## Rollback
-
-Для реального проекта обязательно зафиксируй:
-
-- что считается rollback unit;
-- какой путь fastest safe rollback;
-- кто подтверждает rollback в production;
-- какие данные или миграции необратимы.
+Остановите `run`, замените только исполняемый файл проверенной предыдущей
+версией и сверьте `--version`. При первой установке достаточно убрать бинарник.
+Установка не меняет базу и файлы сессий. Перед откатом после миграций отдельно
+проверьте совместимость схемы. Откат программы не восстанавливает удалённые файлы.

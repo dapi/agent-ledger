@@ -2,7 +2,7 @@
 
 # Agent Ledger
 
-[Сайт проекта](https://agent-ledger.pismenny.ru/) · [Быстрый старт](#start) · [Схема PostgreSQL](memory-bank/engineering/database-schema.md) · [Apache 2.0](LICENSE)
+[Сайт проекта](https://agent-ledger.pismenny.ru/) · [Скачать CLI](https://github.com/dapi/agent-ledger/releases/latest) · [Быстрый старт](#start) · [Схема PostgreSQL](memory-bank/engineering/database-schema.md) · [Apache 2.0](LICENSE)
 
 **Поиск по сессиям Codex, Claude Code, pi и Kimi с нескольких машин в своей базе PostgreSQL.**
 Помните команду или текст ошибки, но забыли, в каком проекте это было?
@@ -21,7 +21,11 @@ Agent Ledger найдёт сессию, покажет номер шага и ф
 <a id="start"></a>
 ## Быстрый старт
 
-Нужны Go 1.27.1+, отдельная база PostgreSQL 16+ и возможность установить расширение `pg_trgm`.
+Скачайте [бинарник для macOS или Linux](https://github.com/dapi/agent-ledger/releases/latest),
+сверьте SHA-256 с `SHA256SUMS` и установите его в `PATH` под именем `agent-ledger`
+с правом исполнения. Альтернатива для Go 1.27.1+ — `go install github.com/dapi/agent-ledger/cmd/agent-ledger@latest`.
+
+Для архива нужны отдельная база PostgreSQL 16+ и возможность установить расширение `pg_trgm`.
 Задайте строку подключения в `AGENT_LEDGER_DSN` через менеджер секретов.
 
 **Сессии могут содержать пароли и ключи.** Ограничьте доступ к базе и резервным копиям.
@@ -29,7 +33,7 @@ Agent Ledger найдёт сессию, покажет номер шага и ф
 Команды ниже импортируют только Codex. Уберите `--agent codex` для сбора всех включённых агентов.
 
 ```bash
-go install github.com/dapi/agent-ledger/cmd/agent-ledger@latest
+agent-ledger --version
 agent-ledger migrate
 agent-ledger agents
 agent-ledger scan --agent codex

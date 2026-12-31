@@ -70,6 +70,7 @@ const usage = `agent-ledger — move coding-agent sessions into PostgreSQL
 Usage: agent-ledger [global flags] <command> [flags]
 
 Commands:
+  version   print the build version
   migrate   create or update the schema
   agents    list adapters and where they look for sessions
   scan      list local sessions and their state (new, changed, stored)
@@ -89,6 +90,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	a.g.config = os.Getenv("AGENT_LEDGER_CONFIG")
 	root := flag.NewFlagSet("agent-ledger", flag.ContinueOnError)
 	root.SetOutput(stderr)
+	version := root.Bool("version", false, "print the build version")
 	root.Usage = func() { fmt.Fprint(stderr, usage) }
 	a.g.register(root)
 	if err := root.Parse(args); err != nil {
@@ -99,6 +101,16 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	root.Visit(func(f *flag.Flag) { a.hostSet = a.hostSet || f.Name == "host" })
 	rest := root.Args()
+	if *version || (len(rest) == 1 && rest[0] == "version") {
+		if a.g.json {
+			if err := a.emit(map[string]string{"version": Version}); err != nil {
+				return ExitError
+			}
+		} else {
+			fmt.Fprintln(stdout, "agent-ledger", Version)
+		}
+		return ExitOK
+	}
 	if len(rest) == 0 {
 		fmt.Fprint(stderr, usage)
 		return ExitUsage
